@@ -46,7 +46,7 @@ class DailyRecordTests(unittest.TestCase):
             day = '2026-11-26'
             folder = root / '产出/每日录音归档'
             notes = root / 'notes'
-            diary = notes / '日常摘要' / (day + '.md')
+            diary = notes / '工作日结' / (day + '.md')
             diary.parent.mkdir(parents=True)
             diary.write_text(f'# 日常摘要\n\n原笔记\n\n## 综合记录\n\n{BEGIN}\n旧综合\n{END}\n',
                              encoding='utf-8')

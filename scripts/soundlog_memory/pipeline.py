@@ -67,6 +67,11 @@ class Pipeline:
         if self.notes is not None:
             archive['basicMemoryUpdatedDates'] = basic_memory_daily.sync_sources(
                 self.notes, self.audio_archive, archive['days'])
+        from . import cleanup
+        archive['prunedSoundWindows'] = cleanup.prune_sound_event_windows(self.root / '产出/运行历史')
+        archive['prunedSnapshots'] = cleanup.prune_unreferenced_snapshots(
+            self.scenes, [self.delivery, self.home]
+        )
         return archive
 
     def prepare_analysis(self, day, sources, *, refresh=False):

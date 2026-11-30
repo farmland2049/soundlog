@@ -50,9 +50,12 @@ def prepare(notes, work_log, day):
         return re.sub(pattern + '.*?' + re.escape(END), '', body, flags=re.M | re.S).rstrip() + '\n'
     month = work_log / (day[:7].replace('-', '') + '.md')
     events = notes / '长期记忆/事件'
+    ledger_path = notes / '工作日结' / (day + '.md')
+    daily_path = notes / '日常摘要' / (day + '.md')
+    summary_path = ledger_path if ledger_path.exists() or not daily_path.exists() else daily_path
     return {'date': day, 'audio': audio,
-            'dailySummary': source(notes / '日常摘要' / (day + '.md'), strip_generated),
-            'workLedger': source(notes / '工作日结' / (day + '.md')),
+            'dailySummary': source(summary_path, strip_generated),
+            'workLedger': source(ledger_path, strip_generated),
             'events': [source(event) for event in sorted(events.glob(f'{day}*.md'))],
             'workLog': source(month, lambda body: work_section(body, day))}
 

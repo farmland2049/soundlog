@@ -38,7 +38,7 @@ def search(notes, work_log, day, terms, *, limit=24):
             add('recording', when, path, row['text'],
                 {'evidenceId': row['id'], 'recordedStart': row['start']})
 
-    for folder in ('长期记忆/事件', '日常摘要', '工作日结'):
+    for folder in ('长期记忆/事件', '工作日结'):
         for path in sorted((notes / folder).glob('*.md')):
             match = DATE.match(path.stem)
             if not match or match[1] >= day:

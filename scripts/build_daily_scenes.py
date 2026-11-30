@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from soundlog_memory.cleanup import prune_unreferenced_snapshots
 from soundlog_memory.scenes import build_snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +24,11 @@ def main(argv=None):
     try:
         result = build_snapshot(args.runs, args.output_dir, days=args.date,
                                 gap_seconds=args.gap_seconds, legacy_dir=args.legacy_dir)
+        if result.get('defaultUpdated'):
+            result['prunedSnapshots'] = prune_unreferenced_snapshots(
+                args.output_dir,
+                [ROOT / '产出/自动交付', ROOT / '记忆库/运行/自动管线'],
+            )
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['state'] == 'completed' else 1
     except (OSError, ValueError, KeyError, TypeError) as exc:
