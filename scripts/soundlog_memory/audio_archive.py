@@ -3,13 +3,55 @@ import math
 from datetime import timedelta
 from pathlib import Path
 
-from .evidence import build_evidence, digest, overlaps, read_json, scan_artifacts
+from .evidence import build_evidence, day_bounds, digest, overlaps, read_json, scan_artifacts
 from .scenes import digest_bytes
-from .store import write_json
+from .store import normalize, write_json
 
 ARTIFACTS = ('raw.json', 'sound-events.json', 'speaker-timeline.json',
              'speaker-aligned-transcript.json', 'run-manifest.json')
 MODULES = ('transcription', 'soundEvents', 'speakerDiarization', 'speakerAlignment')
+
+
+def utterance_days(output, day=None):
+    if day is not None:
+        day_bounds(day)
+    output = Path(output).resolve()
+    days = read_json(output/'latest.json')['days']
+    for current, entry in sorted(days.items()):
+        if day is not None and current != day:
+            continue
+        day_bounds(current)
+        path = (output/entry['path']).resolve()
+        if path.parent != output/current or digest_bytes(path) != entry['sha256']:
+            raise ValueError(f'{current} 录音归档校验失败')
+        package = read_json(path)
+        if package['date'] != current:
+            raise ValueError('录音归档日期不符')
+        yield current, package['utterances']
+
+
+def search_utterance_queries(output, queries, *, day=None, limit=100):
+    terms = [normalize(query).split() for query in queries]
+    if not all(terms) or not 1 <= limit <= 1000:
+        raise ValueError('录音关键词或检索限额无效')
+    matches = [{} for _ in terms]
+    for current, utterances in utterance_days(output, day):
+        for row in utterances:
+            content = normalize(row['text'])
+            for words, results in zip(terms, matches):
+                if all(term in content for term in words):
+                    match = results.setdefault(row['id'], {**row, 'dates': [],
+                                                          'sourceMedium': 'unknown', 'subject': None})
+                    match['dates'].append(current)
+    output_rows = []
+    for query, results in zip(queries, matches):
+        items = sorted(results.values(), key=lambda row: (row['start'], row['id']))
+        output_rows.append({
+            'snapshot': str(Path(output)/'latest.json'), 'snapshotState': 'completed', 'warnings': [],
+            'query': query, 'totalMatches': len(items), 'offset': 0, 'limit': limit,
+            'matches': items[:limit], 'boundary': '按日期归档的机器转写及匿名候选。',
+        })
+    return output_rows
 
 
 def publish(runs, originals, output):

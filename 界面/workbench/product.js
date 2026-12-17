@@ -1,12 +1,27 @@
 'use strict';
 const base=location.pathname.replace(/\/$/,''),out=document.querySelector('#content');
-const names={all:'每日记录',meeting:'会议纪要',conversation:'交谈记录',event:'生活与事件',actions:'待办与开口项',knowledge:'学习与知识',writing:'创作素材',reviews:'跨天复盘',history:'处理历史'};
-const descriptions={all:'会议、交谈和生活里值得留下的事。',meeting:'会上的重点、下一步要做的事，以及还没解决的问题。',conversation:'聊过什么，留下了什么。',event:'生活中值得记住的片刻。',actions:'按会议与交谈整理的行动安排和待解决问题。',knowledge:'把听到的内容，变成可以再用的知识。',writing:'已有材料整理成的写作提纲。',reviews:'回看这段时间的重要内容。',history:'查看录音文件是否完成处理。'};
-let data,view='all';
+const names={quote:'念念不忘',choice:'抉择',wish:'愿望',all:'每日简报',timeline:'一日时间轴',health:'健康记录',meeting:'会议纪要',conversation:'交谈记录',event:'生活与事件',actions:'待办与跟进',knowledge:'学习与知识',writing:'创作素材',reviews:'跨天复盘',lookup:'成果搜索与问答'};
+const descriptions={quote:'一段录音里，值得留下的一句话。',choice:'回看有哪些选项、在意什么，以及后来如何权衡。',wish:'回看愿望的来由、下一步和后续进展。',all:'当天的工作进展、生活重点与健康记录。',timeline:'按首次记录时间回看当天活动。',health:'按日期整理本人健康记录与当天谈及的健康话题。',meeting:'会上的重点、下一步要做的事，以及还没解决的问题。',conversation:'聊过什么，留下了什么。',event:'生活中值得记住的片刻。',actions:'按会议与交谈整理的行动安排和待解决问题。',knowledge:'把听到的内容，变成可以再用的知识。',writing:'已有材料整理成的写作提纲。',reviews:'回看这段时间的重要内容。',lookup:'从已发布的每日记录、纪要和活动中回查。'};
+let data,view='all',dataLoaded=false;
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const append=(p,...cs)=>{for(const c of cs)if(c)p.append(c);return p};
-const section=(title,rows)=>{if(!rows?.length)return null;const s=el('section',undefined,'section'),ul=el('ul');s.append(el('h3',title));for(const row of rows){const item=el('li',typeof row==='string'?row:row.text);if(row.owner||row.due)item.append(el('span',[row.owner,row.due].filter(Boolean).join(' · '),'owner'));ul.append(item)}return append(s,ul)};
-function activity(a,taskOnly=false){const card=el('article',undefined,'activity');append(card,append(el('div',undefined,'meta'),el('span',({meeting:'会议',conversation:'交谈',event:'事件'})[a.kind],'badge '+a.kind),el('span',a.time)),el('h2',a.title));if(!taskOnly){append(card,el('p',a.summary,'summary'),section(a.kind==='meeting'?'会议纪要':'内容要点',a.minutes),section('结论与方向',a.decisions))}const cols=el('div',undefined,'columns');append(cols,section('待办清单',a.actions),section('开口项',a.openItems));if(cols.children.length)card.append(cols);return card}
+const section=(title,rows)=>{if(!rows?.length)return null;const s=el('section',undefined,'section'),ul=el('ul');s.append(el('h3',title));for(const row of rows){const item=el('li',typeof row==='string'?row:row.text);if(view==='actions' && title==='行动安排')item.append(reminderControl(row.text));if(row.owner||row.due)item.append(el('span',[row.owner,row.due].filter(Boolean).join(' · '),'owner'));ul.append(item)}return append(s,ul)};
+function activity(a, taskOnly=false) {
+ const card = el('article',undefined,'activity');
+ const label = {meeting:'会议',conversation:'交谈',event:'事件'}[a.kind];
+ append(card,append(el('div',undefined,'meta'),el('span',label,'badge '+a.kind),el('span',a.time)),el('h2',a.title));
+ if (!taskOnly) append(card,el('p',a.summary,'summary'),section('核心结论',a.decisions));
+ const columns = el('div',undefined,'columns');
+ append(columns,section('行动安排',a.actions),section('尚未解决的问题',a.openItems));
+ if (columns.children.length) card.append(columns);
+ if (!taskOnly && a.minutes?.length) {
+  const detail = el('details',undefined,'minutes-detail');
+  detail.open=view==='meeting' && format==='notes';
+  append(detail,el('summary','讨论要点'),section('讨论要点',a.minutes));
+  card.append(detail);
+ }
+ return card;
+}
 function matches(x,q){return !q||JSON.stringify(x).toLowerCase().includes(q.toLowerCase())}
 function documentDetails(title,path){
  const details=append(el('details',undefined,'record-details'),el('summary',title));
@@ -19,49 +34,349 @@ function documentDetails(title,path){
  });
  return details;
 }
-const archiveLabels={pending:'待准备归档',draft_ready:'待归档',archived:'已归档到 Basic Memory',
- needs_update:'交付已更新 · 待重新归档',draft_error:'归档草稿准备失败',verification_failed:'归档核验失败'};
+const reportLabels = {
+ work:'工作进展', life:'生活与学习', personalHealth:'本人健康记录', healthDiscussion:'健康话题'
+};
+
+let garminHealth;
+let garminRequest;
+
+function refreshGarmin() {
+ if (garminRequest) return;
+ garminRequest = fetch(base+'/api/garmin-health',{cache:'no-store'})
+  .then(response=>{
+   if (!response.ok) throw Error('无法读取佳明数据');
+   return response.json();
+  })
+  .then(result=>{garminHealth=result})
+  .catch(()=>{garminHealth ??= {state:'unreadable',days:{}}})
+  .finally(()=>{
+   garminRequest=null;
+   if (view==='all' || view==='health') render();
+  });
+}
+
+const healthMetricStyle={
+ '睡眠':{tone:'sleep',primary:true}, '静息心率':{tone:'heart',primary:true},
+ '夜间 HRV':{tone:'recovery',primary:true}, '睡眠评分':{tone:'sleep'},
+ '训练准备度':{tone:'recovery'}, '步数':{tone:'activity'}, '平均压力':{tone:'stress'}
+};
+
+function healthValue(value, metric, short=false) {
+ if (metric==='睡眠') {
+  const hours=Math.floor(value/60),minutes=value%60;
+  return short?hours+':'+String(minutes).padStart(2,'0'):hours+' 小时 '+minutes+' 分';
+ }
+ return value.toLocaleString('zh-CN');
+}
+
+function healthSeries(day,label) {
+ const end=new Date(day+'T00:00:00Z');
+ return Array.from({length:8},(_,i)=>{
+  const date=new Date(end);date.setUTCDate(date.getUTCDate()+i-7);
+  const key=date.toISOString().slice(0,10);
+  const value=garminHealth?.days?.[key]?.metrics.find(m=>m.label===label)?.value;
+  return {date:key,value:Number.isFinite(value)?value:null};
+ });
+}
+
+function healthTrend(day,metric,comparison,compact=false) {
+ const points=healthSeries(day,metric.label);
+ const available=points.filter(p=>p.value!==null);
+ const max=Math.max(1,...available.map(p=>p.value),comparison?.median??0)*1.12;
+ const chart=el('div',undefined,'health-trend'+(compact?' compact':''));
+ chart.setAttribute('role','img');
+ chart.setAttribute('aria-label',metric.label+'，最近八天（含当天）：'+points.map(p=>
+  p.date+' '+(p.value===null?'无记录':p.value+' '+metric.unit)).join('；')+
+  (comparison?'；前七天中位数 '+comparison.median+' '+metric.unit:''));
+ const bars=el('div',undefined,'health-bars');
+ if(comparison){
+  const baseline=el('div',undefined,'health-baseline');
+  baseline.style.bottom=(comparison.median/max*100)+'%';
+  baseline.title='前 7 天中位数 '+comparison.median+' '+metric.unit;
+  bars.append(baseline);
+ }
+ const dates=el('div',undefined,'health-dates');
+ for(const p of points){
+  const current=p.date===day;
+  const slot=el('div',undefined,'health-bar-slot'+(current?' current':''));
+  if(p.value===null){
+   slot.append(el('span','—','health-missing'));
+   slot.title=p.date+'：无记录';
+  } else {
+   const bar=el('span',undefined,'health-bar'+(p.value===0?' zero':''));
+   bar.style.height=(p.value/max*100)+'%';
+   slot.title=p.date+'：'+p.value+' '+metric.unit;
+   if(!compact){
+    const label=el('span',healthValue(p.value,metric.label,true),'health-bar-value');
+    label.style.bottom=(p.value/max*100)+'%';
+    slot.append(label);
+   }
+   slot.append(bar);
+  }
+  bars.append(slot);
+  const label=el('span',p.date.slice(5).replace('-','/'),current?'current':'');
+  dates.append(label);
+ }
+ append(chart,bars,dates);
+ return chart;
+}
+
+function healthTile(day,metric,comparison) {
+ const info=healthMetricStyle[metric.label]||{tone:'activity'};
+ const tile=el('article',undefined,'health-tile '+info.tone+(info.primary?' primary':''));
+ append(tile,el('h4',metric.label,'health-label'));
+ const number=el('div',undefined,'health-number');
+ if(metric.label==='睡眠'){
+  append(number,el('strong',String(Math.floor(metric.value/60))),el('span','小时','health-unit'),
+   el('strong',String(metric.value%60)),el('span','分','health-unit'));
+ } else append(number,el('strong',healthValue(metric.value,metric.label)),el('span',metric.unit,'health-unit'));
+ tile.append(number);
+ if(info.primary){
+  const contrast=el('div',undefined,'health-comparison');
+  if(comparison){
+   const delta=comparison.delta;
+   const direction=delta===0?'持平':(delta>0?'↑ 高 ':'↓ 低 ')+Math.abs(delta)+' '+comparison.unit;
+   append(contrast,el('span',direction,'health-change'),el('span','中位数 '+healthValue(comparison.median,metric.label)+(metric.label==='睡眠'?'':' '+metric.unit)+' · '+comparison.days+' 天','health-reference'));
+  } else contrast.append(el('span','历史有效记录不足 3 天','health-reference'));
+  tile.append(contrast);
+ }
+ tile.append(healthTrend(day,metric,comparison,!info.primary));
+ return tile;
+}
+
+const sleepStageColors={deep:'#354b90',light:'#7fb5d6',rem:'#a47acc',awake:'#dc9a50'};
+
+function stageDuration(seconds) {
+ if(!Number.isFinite(seconds))return '无记录';
+ if(seconds>0 && seconds<60)return Math.round(seconds)+' 秒';
+ const minutes=Math.round(seconds/60),hours=Math.floor(minutes/60);
+ return (hours?hours+' 小时 ':'')+minutes%60+' 分钟';
+}
+
+function sleepStageCard(summary) {
+ const breakdown=summary.sleepStages;
+ if(!breakdown && !summary.metrics.some(m=>m.label==='睡眠'))return null;
+ const card=el('article',undefined,'sleep-stage-card');
+ card.append(el('h4','睡眠四阶段','sleep-stage-heading'));
+ if(!breakdown){
+  card.append(el('p','当天未同步睡眠阶段明细。','sleep-stage-note'));
+  return card;
+ }
+ const total=breakdown.totalSeconds;
+ const complete=Number.isFinite(total)&&total>0;
+ const allReported=breakdown.stages.every(s=>Number.isFinite(s.seconds));
+ const emptyLabel=allReported?'无可绘制时长':'阶段明细不全';
+ const layout=el('div',undefined,'sleep-stage-layout');
+ const ring=el('div',undefined,'sleep-stage-ring'+(complete?'':' incomplete'));
+ ring.setAttribute('role','img');
+ ring.setAttribute('aria-label',complete?'四阶段合计 '+stageDuration(total):emptyLabel);
+ if(complete){
+  let start=0;
+  const segments=breakdown.stages.filter(s=>s.seconds>0).map(s=>{
+   const end=start+s.seconds/total*360;
+   const segment=sleepStageColors[s.id]+' '+start+'deg '+Math.min(360,end)+'deg';
+   start=end;
+   return segment;
+  });
+  ring.style.background='conic-gradient('+segments.join(',')+')';
+ }
+ const center=el('div',undefined,'sleep-stage-center');
+ append(center,el('span',complete?'四阶段合计':emptyLabel),el('strong',complete?stageDuration(total).replace('分钟','分'):'—'));
+ ring.append(center);
+ const legend=el('ul',undefined,'sleep-stage-list');
+ for(const stage of breakdown.stages){
+  const item=el('li',undefined,'sleep-stage-row');
+  const dot=el('span',undefined,'sleep-stage-dot');dot.style.backgroundColor=sleepStageColors[stage.id];dot.setAttribute('aria-hidden','true');
+  const duration=el('strong',stageDuration(stage.seconds),'sleep-stage-duration');
+  if(Number.isFinite(stage.seconds))duration.title=stage.seconds+' 秒';
+  const fraction=complete?(stage.seconds/total*100).toFixed(1)+'%':'—';
+  append(item,append(el('span',undefined,'sleep-stage-name'),dot,el('span',stage.label)),duration,el('span',fraction,'sleep-stage-fraction'));
+  legend.append(item);
+ }
+ append(layout,ring,legend);card.append(layout);
+ const note=complete?'占比按四阶段合计（含清醒）计算，保留一位小数。':allReported?'四阶段合计为零，不计算占比。':'阶段记录不完整，不计算占比。';
+ const unmeasured=breakdown.unmeasurableSeconds;
+ card.append(el('p',note+(unmeasured>0?' 未测量 '+stageDuration(unmeasured)+'，不计入四阶段。':''),'sleep-stage-note'));
+ return card;
+}
+
+function garminCard(day, query) {
+ const summary=garminHealth?.days?.[day];
+ if (!summary || !matches(['佳明','睡眠四阶段',summary],query)) return null;
+ const card=el('section',undefined,'report-block personalHealth garmin-dashboard');
+ const heading=append(el('div',undefined,'health-heading'),el('h3','佳明健康数据'),el('span','最近 8 天 · 含当天','health-period'));
+ card.append(heading);
+ append(card,sleepStageCard(summary));
+ const primary=el('div',undefined,'health-primary-grid');
+ const secondary=el('div',undefined,'health-secondary-grid');
+ for(const label of Object.keys(healthMetricStyle)){
+  const metric=summary.metrics.find(m=>m.label===label);
+  if(!metric)continue;
+  const parent=healthMetricStyle[label].primary?primary:secondary;
+  parent.append(healthTile(day,metric,summary.comparisons.find(c=>c.label===label)));
+ }
+ if(primary.children.length)card.append(primary);
+ if(secondary.children.length)card.append(secondary);
+ if(summary.activityCount!==null){
+  const activity=append(el('div',undefined,'health-activity'),el('span','已记录运动','health-label'),
+   append(el('div',undefined,'health-activity-values'),el('strong',String(summary.activityCount)),el('span','次','health-unit'),
+    summary.activityMinutes===null?null:el('strong',String(summary.activityMinutes)),
+    summary.activityMinutes===null?null:el('span','分钟','health-unit')));
+  card.append(activity);
+ }
+ if(primary.children.length||secondary.children.length){
+  const legend=el('div',undefined,'health-legend');
+  append(legend,append(el('span',undefined,'health-key'),el('i',undefined,'key-current'),el('span','当天')),
+   summary.comparisons.length?append(el('span',undefined,'health-key'),el('i',undefined,'key-baseline'),el('span','前 7 天中位数')):null,
+   append(el('span',undefined,'health-key'),el('span','—'),el('span','无记录')));
+  card.append(legend);
+ }
+ return card;
+}
+
+function syncDateOptions() {
+ const select=document.querySelector('#date');
+ const dates=new Set(data.days.map(day=>day.date));
+ if (view==='health') for (const day of Object.keys(garminHealth?.days||{})) dates.add(day);
+ const previous=select.value;
+ if (previous) dates.add(previous);
+ const ordered=[...dates].sort().reverse();
+ if (ordered.join()===Array.from(select.options).slice(1).map(option=>option.value).join()) return;
+ select.replaceChildren(new Option('全部日期',''),...ordered.map(day=>new Option(day,day)));
+ select.value=previous;
+}
+
+function reportDay(day, query) {
+ const cards = el('div', undefined, 'report-grid');
+ if (view==='health') append(cards,garminCard(day.date,query));
+ for (const [key, label] of Object.entries(reportLabels)) {
+  const text = day.sections?.[key];
+  if (!text || (view === 'health' && !['personalHealth','healthDiscussion'].includes(key))) continue;
+  if (matches([label,text], query)) cards.append(append(el('section', undefined, 'report-block '+key),
+   el('h3', label), el('p', text)));
+ }
+ if (!Object.keys(day.sections || {}).length && view === 'all' && day.summary && matches(day.summary,query)) {
+  cards.append(append(el('section',undefined,'report-block'),el('h3','当日概况'),el('p',day.summary)));
+ }
+ if (view==='all') append(cards,garminCard(day.date,query));
+ if (cards.children.length) {
+  out.append(el('h2',day.date,'day-heading'), cards);
+  if (view==='all') {
+   const links=el('div',undefined,'related-reading');
+   for (const kind of ['quote','choice','wish']) {
+    if(!(data.readingCards||[]).some(card=>card.kind===kind && card.history.some(h=>h.date===day.date))) continue;
+    const link=el('button',names[kind],'history-open');
+    link.onclick=()=>{document.querySelector('#date').value=day.date;location.hash=kind};
+    links.append(link);
+   }
+   if (links.children.length) out.append(links);
+  }
+  if (view === 'all' && day.reviewDocument) out.append(documentDetails('完整日结与来源',day.reviewDocument));
+ }
+ return cards.children.length > 0;
+}
+
+function dayTimeline(day, query, compact, showDate) {
+ const activities = data.activities.filter(item => item.date === day.date);
+ const rows = (activities.length ? activities : day.timeline || [])
+  .filter(item => matches(item, query)).sort((a,b) => a.time.localeCompare(b.time));
+ if (!rows.length) return;
+ if (showDate) out.append(el('h2',day.date,'day-heading'));
+ const panel = el('section',undefined,'timeline-panel');
+ panel.append(el('h3','一日时间轴'));
+ const list = el('ol',undefined,'day-timeline');
+ function addRow(item) {
+  const row = el('li'), body = el('div');
+  row.append(el('time',item.time.slice(0,5)));
+  if (item.summary) {
+   const details = append(el('details'),el('summary',item.title),el('p',item.summary));
+   body.append(details);
+  } else body.append(el('span',item.title));
+  list.append(append(row,body));
+ }
+ const limit = compact ? Math.min(4, rows.length) : rows.length;
+ const preview = rows.length > limit ? Array.from({length:limit}, (_,i)=>rows[Math.round(i*(rows.length-1)/(limit-1))]) : rows;
+ preview.forEach(addRow);
+ panel.append(list);
+ if (limit < rows.length) {
+  const more = el('button','展开其余 '+(rows.length-limit)+' 项','history-open');
+  more.onclick = () => {list.replaceChildren();rows.forEach(addRow);more.remove()};
+  panel.append(more);
+ }
+ out.append(panel);
+}
+
 function appendDay(date,q){
  const rows=data.activities.filter(item=>item.date===date.date&&matches(item,q)&&
-  (view==='all'||(view==='actions'?(item.actions.length||item.openItems.length):item.kind===view)));
+  (view==='actions'?(item.actions.length||item.openItems.length):item.kind===view));
  const personal=(data.personal||[]).filter(item=>item.date===date.date&&matches(item,q)&&
   (view==='conversation'?item.kind==='expression':view==='actions'&&item.kind!=='expression'));
- const showDay=view==='all'&&matches(date.summary,q);
  const showMinutes=view==='meeting'&&date.minutes&&(!q||rows.length);
- if(!rows.length&&!personal.length&&!showDay&&!showMinutes)return;
+ if(!rows.length&&!personal.length&&!showMinutes)return;
  out.append(el('h2',date.date.replaceAll('-',' / '),'day-heading'));
- if(view==='all'){
-  const archive=date.archive||{};
-  const dayCard=append(el('article',undefined,'activity'),el('p',archiveLabels[archive.state]||'待准备归档','badge'));
-  if(date.summary)dayCard.append(el('p',date.summary,'summary'));
-  if(date.reviewDocument)dayCard.append(documentDetails('查看每日复盘',date.reviewDocument));
-  if(archive.draft&&archive.state!=='archived')dayCard.append(documentDetails('查看归档草稿',archive.draft));
-  out.append(dayCard);
- }
  if(showMinutes)out.append(documentDetails('查看当天完整纪要及依据',date.minutes));
  for(const item of personal){
   const label={expression:'本人表达',commitment:'本人当时的承诺',request_to_me:'当时交给我的请求'}[item.kind];
   const card=append(el('article',undefined,'activity'),el('span',label,'badge'),el('p',item.summary,'summary'));
-  if(item.kind!=='expression')card.append(el('p','当前是否完成仍待核实。','quiet'));
+
+  if(view==='actions')card.append(reminderControl(item.summary));
   out.append(card);
  }
- for(const item of rows)out.append(activity(item,view==='actions'));
+ if(view==='meeting' && format==='time') {
+  const list=el('ol',undefined,'day-timeline');
+  const points=rows.flatMap(item=>(item.agenda?.length?item.agenda:[{time:item.time.slice(0,5),text:item.summary}])
+   .map(point=>({...point,title:item.title})));
+  for(const point of points.sort((a,b)=>a.time.localeCompare(b.time))) list.append(append(el('li'),
+   el('time',point.time),append(el('div'),el('strong',point.title),el('p',point.text))));
+  if(rows.length)out.append(list);
+ } else for(const item of rows)out.append(activity(item,view==='actions'));
 }
 
 function renderFollowups(date,q){
- const items=(data.followups||[]).filter(item=>(!date||item.timeline.some(row=>row.date===date))&&matches(item,q));
+ const items=(data.followups||[]).filter(item=>item.label==='审阅为同一事项'&&(!date||item.timeline.some(row=>row.date===date))&&matches(item,q));
  if(!items.length)return;
- const details=append(el('details',undefined,'activity'),el('summary','跨天跟进线索（'+items.length+'）'));
+ const details=append(el('details',undefined,'activity'),el('summary','跨天事项进展（'+items.length+'）'));
  for(const item of items){
   append(details,el('h3',item.label),el('p',item.reason,'quiet'),section('录音时间线',
    item.timeline.map(row=>row.date+' · '+row.summary)));
  }
- details.append(el('p','这些是历史线索，当前状态仍待核实。','quiet'));
+
  out.append(details);
 }
-function render(){if(!data)return;view=names[location.hash.slice(1)]?location.hash.slice(1):'all';document.querySelector('#title').textContent=names[view];document.querySelector('#description').textContent=descriptions[view];document.querySelector('#filters').hidden=['knowledge','writing','reviews','history'].includes(view);for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false')}out.replaceChildren();const date=document.querySelector('#date').value,q=document.querySelector('#search').value.trim();
- if(view==='history'){showHistory();return}
- if(['all','meeting','conversation','event','actions'].includes(view)){
+function showLegacyHistoryLink() {
+ if (location.hash !== '#history') return;
+ window.history.replaceState(null, '', '#all');
+ document.querySelector('#fod-legacy-history').hidden = false;
+}
+let format='report';
+const formatPicker=document.querySelector('#reading-format');
+formatPicker.onchange=event=>{format=event.target.value;render()};
+let initialDate = new URLSearchParams(location.search).get('date');
+function render(){
+ showLegacyHistoryLink();
+ if(['#calendar','#worklog-month'].includes(location.hash))window.history.replaceState(null,'','#worklog');
+ if(window.fod.syncView(location.hash.slice(1))||!data)return;
+view=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'all';document.querySelector('#title').textContent=names[view];document.querySelector('#description').textContent=descriptions[view];document.querySelector('#filters').hidden=['knowledge','writing','reviews','lookup'].includes(view);for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false')}out.replaceChildren();const date=document.querySelector('#date').value,q=document.querySelector('#search').value.trim();
+ syncDateOptions();
+ formatPicker.hidden=view!=='meeting';
+ if(['quote','choice','wish'].includes(view)){readingShelf(view,date,q);return}
+ if(view==='lookup'){showLookup();return}
+ if (['all','health','timeline'].includes(view)) {
+  const days=new Map(data.days.map(day=>[day.date,day]));
+  if (view==='health') {
+   for (const day of Object.keys(garminHealth?.days||{})) if (!days.has(day)) days.set(day,{date:day});
+  }
+  for (const key of [...days.keys()].sort().reverse()) {
+   if (date && date!==key) continue;
+   const day=days.get(key);
+   const hasBrief = view !== 'timeline' && reportDay(day,q);
+   if (view !== 'health') dayTimeline(day,q,view==='all',!hasBrief);
+  }
+  if (!out.children.length) out.append(el('p',q?'未找到匹配内容。':view==='health'?(garminRequest?'正在读取佳明数据…':garminHealth?.state==='unreadable'?'暂时无法读取佳明数据，可点击刷新。':'所选日期没有已整理的健康记录。'):'所选日期没有带时间的活动记录。','empty'));
+  return;
+ }
+ if(['meeting','conversation','event','actions'].includes(view)){
   if(view==='actions')renderFollowups(date,q);
   for(const day of data.days)if(!date||day.date===date)appendDay(day,q);
  }
@@ -70,9 +385,38 @@ function render(){if(!data)return;view=names[location.hash.slice(1)]?location.ha
  else if(view==='reviews'){for(const r of data.reviews.filter(x=>x.updated)){const c=append(el('article',undefined,'activity'),el('h2',r.start+' — '+r.end));for(const s of r.sections)append(c,section(s.title,[s.text]));if(r.missingDays.length)c.append(el('p','缺少记录的日期：'+r.missingDays.join('、'),'quiet'));out.append(c)}}
  if(!out.children.length||out.children.length===1&&!out.firstChild.children.length)out.replaceChildren(el('div','这组筛选下还没有记录。','empty'));
 }
-async function load(){try{const r=await fetch(base+'/api/products',{cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'读取失败');data=d;const select=document.querySelector('#date'),previous=select.value;select.replaceChildren(new Option('全部日期',''));for(const d of data.days)select.append(new Option(d.date,d.date));select.value=previous;render()}catch(error){out.replaceChildren(el('p','暂时无法打开记录：'+error.message,'empty'))}}
+let loadTicket = 0;
+let readingPending = false;
+async function load() {
+ const ticket = ++loadTicket;
+ readingPending = true;
+ try {
+  const response = await fetch(base+'/api/products',{cache:'no-store'});
+  const next = await response.json();
+  if (!response.ok) throw Error(next.error || '读取失败');
+  if (ticket !== loadTicket) return;
+  const select = document.querySelector('#date');
+  const date = initialDate ?? (dataLoaded ? select.value : next.days[0]?.date || '');
+  select.replaceChildren(new Option('全部日期',''));
+  for (const day of next.days) select.append(new Option(day.date,day.date));
+  if (date && !next.days.some(day=>day.date===date)) select.append(new Option(date,date));
+  select.value=date;
+  const keepLookup = dataLoaded && view==='lookup';
+  data=next;
+  dataLoaded=true;
+  initialDate=null;
+  if (!keepLookup) render();
+  return true;
+ } catch(error) {
+  if (ticket===loadTicket && !dataLoaded)
+   out.replaceChildren(el('p','暂时无法打开记录：'+error.message,'empty'));
+  return false;
+ } finally {
+  if (ticket===loadTicket) readingPending=false;
+ }
+}
 for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>location.hash=b.dataset.view;
-window.addEventListener('hashchange',render);document.querySelector('#date').onchange=render;document.querySelector('#search').oninput=render;
+window.addEventListener('hashchange',()=>{render();if(view==='health'||view==='all')refreshGarmin()});document.querySelector('#date').onchange=render;document.querySelector('#search').oninput=render;
 
 const startRun=document.querySelector('#start-run'),runStatus=document.querySelector('#run-status');
 const pipelineProgress=document.querySelector('#pipeline-progress');
@@ -81,7 +425,9 @@ const pipelineStageCount=document.querySelector('#pipeline-stage-count');
 const pipelineTrack=document.querySelector('#pipeline-progress-track');
 const pipelineFill=document.querySelector('#pipeline-progress-fill');
 let runTimer=null;
-let lastRunStatus='';
+let lastStatus;
+let statusTicket=0;
+let reloadPublished=false;
 const desktopWindow=new URLSearchParams(location.search).get('desktop')==='1';
 let startingRun=false;
 
@@ -111,24 +457,29 @@ function progressFor(status, pipeline){
  return make(0,0,'等待开始','idle');
 }
 
-async function checkRun(force=false){
+async function checkRun(){
+ const ticket=++statusTicket;
  clearTimeout(runTimer);
  try{
   const r=await fetch(base+'/api/run-status',{cache:'no-store'});if(!r.ok)throw Error('读取失败');const s=await r.json();
+  if(ticket!==statusTicket)return;
   if(desktopWindow&&s.mountWake&&!startingRun){
    await startProcessing('mount');
    return;
   }
-  const statusKey=JSON.stringify(s);
-  if(!force&&s.state!=='running'&&statusKey===lastRunStatus)return;
-  lastRunStatus=statusKey;
-  let pipeline=null;
-  try{const p=await fetch(base+'/api/workbench',{cache:'no-store'});if(p.ok)pipeline=(await p.json()).pipeline}catch{}
-  updateProgress(progressFor(s,pipeline));
-  runStatus.textContent=s.message;startRun.disabled=s.state==='running';startRun.textContent=s.state==='running'?'正在处理…':'开始处理录音';
-  if(s.state!=='running')await load();
- }catch{lastRunStatus='';runStatus.textContent='连接中断，请刷新后查看。';startRun.disabled=false;if(force||!data)await load()}
- finally{clearTimeout(runTimer);runTimer=setTimeout(checkRun,3000)}
+  if (lastStatus && (lastStatus.productsRevision!==s.productsRevision ||
+      (lastStatus.analysisDate && !s.analysisDate))) reloadPublished=true;
+  lastStatus=s;
+  updateProgress(progressFor(s,{state:s.phase}));
+  runStatus.textContent=[s.message,s.analysisDate && ('正在分析 '+s.analysisDate+' 的成果…')].filter(Boolean).join(' · ');
+  startRun.disabled=s.state==='running';
+  startRun.textContent=startRun.disabled?'正在处理…':'开始处理录音';
+  if (!readingPending && (!dataLoaded || (reloadPublished && !s.analysisDate))) {
+   reloadPublished=false;
+   void load().then(ok=>{if(ok===false)reloadPublished=true});
+  }
+ }catch{if(ticket===statusTicket)runStatus.textContent='暂时无法读取处理状态';}
+ finally{if(ticket===statusTicket)runTimer=setTimeout(checkRun,3000)}
 }
 async function startProcessing(trigger='manual'){
  if(startingRun)return;
@@ -139,26 +490,430 @@ async function startProcessing(trigger='manual'){
   const path=trigger==='mount'?'/api/run?trigger=mount':'/api/run';
   const r=await fetch(base+path,{method:'POST'});
   if(!r.ok)throw Error('启动失败');
-  await checkRun(true);
+  await checkRun();
  }
  catch{runStatus.textContent='暂时无法启动，请重试。';startRun.disabled=false}
  finally{startingRun=false}
 }
 startRun.onclick=()=>startProcessing();
-document.querySelector('#refresh').onclick=()=>checkRun(true);
-checkRun();
+document.querySelector('#refresh').onclick=()=>{void load();void checkRun();refreshGarmin()};
+render();
+void load();
+void checkRun();
+refreshGarmin();
 
 const settingsDialog=document.querySelector('#settings-dialog'),settingsStatus=document.querySelector('#settings-status');
-document.querySelector('#open-settings').onclick=async()=>{
- settingsStatus.textContent='';settingsDialog.showModal();
+document.querySelector('#open-settings').addEventListener('click',()=>window.fod.settings('soundlog'));
+async function loadSoundlogSettings(){
+ settingsStatus.textContent='';
+ dailyFeedback.hidden=true;
+ dailyLogResult.hidden=true;
+ cliScanResults.hidden=true;
+ cliScanStatus.hidden=true;
+ if(!dailyUpdating)void awaitDailyStatus();
  try{const r=await fetch(base+'/api/audio-sources');if(!r.ok)throw Error('读取失败');const s=await r.json();document.querySelector('#sources-form button[type="submit"]').disabled=false;document.querySelector('#source-memos').checked=s.voiceMemos;document.querySelector('#source-auto-mount').checked=Boolean(s.autoProcessOnMount);document.querySelector('#source-directories').value=s.directories.join('\n');const history=await fetch(base+'/api/audio-imports');if(history.ok){const last=await history.json();if(last.date)settingsStatus.textContent='最近检查：导入 '+last.copied+' 份，重复 '+last.duplicates+' 份，跳过 '+last.skipped+' 份。'}}
  catch{settingsStatus.textContent='读取设置失败，请关闭后重试。';document.querySelector('#sources-form button[type="submit"]').disabled=true}
-};
+}
+window.addEventListener('fod:soundlog-settings',()=>void loadSoundlogSettings());
 document.querySelector('#close-settings').onclick=()=>settingsDialog.close();
 document.querySelector('#sources-form').onsubmit=async event=>{
  event.preventDefault();const b=event.submitter;b.disabled=true;
  try{const r=await fetch(base+'/api/audio-sources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voiceMemos:document.querySelector('#source-memos').checked,autoProcessOnMount:document.querySelector('#source-auto-mount').checked,directories:document.querySelector('#source-directories').value.split('\n').map(x=>x.trim()).filter(Boolean)})});const s=await r.json();if(!r.ok)throw Error(s.error||'保存失败');settingsStatus.textContent=s.autoProcessOnMount?'已保存，匹配的外部存储接入后将自动处理。':'已保存。点击“开始处理录音”可手动导入。'}catch(e){settingsStatus.textContent=e.message}finally{b.disabled=false}
 };
 
-let historyRevision=0;
-async function showHistory(){const ticket=++historyRevision;out.replaceChildren(el('p','正在读取历史…','quiet'));try{const r=await fetch(base+'/api/history',{cache:'no-store'});if(!r.ok)throw Error('读取失败');const d=await r.json();if(ticket!==historyRevision||view!=='history')return;out.replaceChildren();for(const f of d.files){const c=el('article',undefined,'activity');append(c,el('p',f.recordedTime,'meta'),el('h2',f.name));const processed=['completed','archived'].includes(f.audioState);append(c,el('p','处理状态：'+({completed:'已处理',failed:'处理失败',processing:'处理中',archived:'已处理',waiting:'未处理'})[f.audioState],'summary'));if(f.note)c.append(el('p',f.note,'quiet'));if(processed){const b=el('button','查看当日记录','history-open');b.onclick=()=>{document.querySelector('#date').value=f.date;location.hash='all'};c.append(b)}out.append(c)}if(!d.files.length)out.append(el('div','还没有录音文件记录。','empty'))}catch{if(view==='history')out.replaceChildren(el('p','暂时无法读取处理历史，请刷新重试。','empty'))}}
+const dailyForm=document.querySelector('#daily-publishing-form');
+const dailyEnabled=document.querySelector('#daily-enabled');
+const dailyTime=document.querySelector('#daily-time');
+const dailyCLI=document.querySelector('#daily-cli');
+const scanDailyCLIs=document.querySelector('#scan-daily-clis');
+const cliScanStatus=document.querySelector('#daily-cli-scan-status');
+const cliScanResults=document.querySelector('#daily-cli-scan-results');
+const dailySave=dailyForm.querySelector('button[type="submit"]');
+const dailyRun=document.querySelector('#run-daily');
+const dailyStatus=document.querySelector('#daily-run-status');
+const dailyDetails=document.querySelector('#daily-run-details');
+const dailyFeedback=document.querySelector('#daily-settings-status');
+const deliveryStates={
+ published:'已发布', reused:'已核对现有成果', repaired:'已补齐发布',
+ reused_source_unreadable:'已保留现有成果', no_sources:'当天没有可用资料',
+ no_substantive_input:'当天没有需要整理的内容', failed:'发布失败', interrupted:'上次发布中断',
+};
+const dailySchedule=document.querySelector('#daily-schedule');
+const dailyChanges=document.querySelector('#daily-changes');
+const dailyRetry=document.querySelector('#daily-retry');
+const dailyCheckLog=document.querySelector('#daily-check-log');
+const dailyLogResult=document.querySelector('#daily-log-result');
+const logStates={available:'有当天记录',no_entries:'可读取，当天无条目',missing:'文件不存在',unreadable:'文件不可读'};
+let savedDailyTime, savedDailyEnabled, dailyReadId=0;
+let dailyPoll, dailyReady=false, dailyUpdating=false, dailyRunning=false, dailyScanning=false, savedDailyCLI;
+
+async function publishingRequest(body) {
+ const options=body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'};
+ const response=await fetch(base+'/api/daily-publishing', options);
+ const result=await response.json();
+ if(!response.ok)throw Error(result.error||'无法读取每日发布');
+ return result;
+}
+
+function dailyControls() {
+ const locked=!dailyReady||dailyUpdating||dailyRunning||dailyScanning;
+ const changed=dailyCLI.value!==savedDailyCLI||dailyTime.value!==savedDailyTime||dailyEnabled.checked!==savedDailyEnabled;
+ const unavailable=!dailyCLI.value||dailyCLI.selectedOptions[0]?.disabled;
+ for(const item of [dailyEnabled,dailyTime,dailyCLI])item.disabled=locked;
+ dailySave.disabled=locked||!changed||(dailyEnabled.checked&&unavailable);
+ dailyRun.disabled=locked||changed||unavailable;
+ dailyChanges.hidden=!dailyReady||!changed;
+ scanDailyCLIs.disabled=locked;
+}
+
+function setPublishingCLIOptions(agents, selected) {
+ dailyCLI.replaceChildren(...agents.filter(agent=>agent.publishSupported).map(agent=>{
+  const blocked=agent.checks?.some(check=>check.state==='blocked');
+  const suffix=!agent.available?'（本机未找到）':blocked?'（诊断有阻塞）':'';
+  const option=new Option(agent.label+suffix,agent.id);
+  option.disabled=!agent.available;
+  return option;
+ }));
+ dailyCLI.value=selected;
+}
+
+function showDailyStatus(result, loadSettings) {
+ if(loadSettings){
+  dailyEnabled.checked=result.enabled;
+  dailyTime.value=result.time;
+  savedDailyCLI=result.cli;
+  savedDailyTime=result.time;
+  savedDailyEnabled=result.enabled;
+  const engine=result.cliOptions.find(agent=>agent.id===result.cli)?.label||result.cli;
+  dailySchedule.textContent=result.enabled?'已启用 · 每天 '+result.time+' · '+engine:'定时已关闭 · 手动发布使用 '+engine;
+  setPublishingCLIOptions(result.cliOptions,savedDailyCLI);
+ }
+ dailyReady=true;
+ dailyRunning=result.running;
+ dailyControls();
+ const last=result.lastRun;
+ const details=[];
+ if(result.running){
+  dailyStatus.textContent='正在发布 '+result.targetDate+' 的成果…';
+ }else if(last){
+  dailyStatus.textContent=last.date+' · '+(deliveryStates[last.state]||'已检查');
+  if(last.checkedAt)details.push(last.checkedAt.slice(0,16).replace('T',' '));
+  details.push(last.trigger==='scheduled'?'定时触发':'手动触发');
+ }else dailyStatus.textContent='暂无发布回执';
+ if(!result.running && last?.unreadableCount){
+  details.push('发布时未能读取 '+(last.unreadableFiles?.join('、')||last.unreadableCount+' 项来源'));
+ }
+ if(!result.running && last?.workLogState && last.workLogState!=='unreadable'){
+  details.push('工作日志'+logStates[last.workLogState]);
+ }
+ if(!result.running && last?.engine){
+  const engine=result.cliOptions.find(agent=>agent.id===last.engine);
+  if(engine)details.push(engine.label);
+ }
+ if(!result.running && last?.error)details.push(last.error);
+ dailyDetails.textContent=details.join(' · ');
+ dailyDetails.hidden=!details.length;
+ dailyRun.textContent=result.running?'发布中…':'发布 '+result.targetDate+' 成果';
+ dailyRetry.hidden=true;
+ clearTimeout(dailyPoll);
+ if(result.running&&settingsDialog.open)dailyPoll=setTimeout(()=>awaitDailyStatus(false),2500);
+}
+
+async function awaitDailyStatus(loadSettings=true) {
+ clearTimeout(dailyPoll);
+ const id=++dailyReadId;
+ dailyRetry.hidden=true;
+ if(loadSettings){
+  dailyReady=false;
+  dailySchedule.textContent='';
+  dailyStatus.textContent='正在读取发布设置…';
+  dailyDetails.hidden=true;
+  dailyControls();
+ }
+ try{
+  const result=await publishingRequest();
+  if(id!==dailyReadId)return;
+  const finished=dailyRunning&&!result.running;
+  showDailyStatus(result,loadSettings);
+  if(finished)void checkRun();
+ }catch(error){
+  if(id!==dailyReadId)return;
+  dailyReady=false;
+  dailyControls();
+  dailyRetry.hidden=false;
+  dailyStatus.textContent='读取发布状态失败。';
+  dailyDetails.textContent=error.message;
+  dailyDetails.hidden=false;
+ }
+}
+
+async function updateDaily(body, feedback) {
+ if(!dailyReady||dailyUpdating||dailyRunning)return;
+ dailyUpdating=true;
+ dailyControls();
+ dailyFeedback.hidden=true;
+ try{
+  const result=await publishingRequest(body);
+  showDailyStatus(result,body.action!=='run');
+  dailyFeedback.textContent=feedback(result);
+  dailyFeedback.hidden=false;
+ }catch(error){
+  dailyFeedback.textContent=error.message;
+  dailyFeedback.hidden=false;
+ }finally{dailyUpdating=false;dailyControls()}
+}
+
+dailyForm.onsubmit=event=>{
+ event.preventDefault();
+ updateDaily({enabled:dailyEnabled.checked,time:dailyTime.value,cli:dailyCLI.value},result=>{
+  const label=result.cliOptions.find(agent=>agent.id===result.cli)?.label||result.cli;
+  return result.enabled?'已保存。每天 '+result.time+' 使用 '+label+' 发布。':'已关闭定时发布。手动发布使用 '+label+'。';
+ });
+};
+dailyForm.oninput=()=>{dailyFeedback.hidden=true;dailyControls()};
+dailyForm.onchange=dailyControls;
+dailyRetry.onclick=()=>awaitDailyStatus();
+dailyCheckLog.onclick=async()=>{
+ dailyCheckLog.disabled=true;
+ dailyLogResult.hidden=false;
+ dailyLogResult.textContent='正在检查工作日志…';
+ try{
+  const response=await fetch(base+'/api/daily-publishing/work-log',{cache:'no-store'});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'检查失败');
+  dailyLogResult.textContent='当前检查 · '+result.date+' · '+result.file+' · '+logStates[result.state];
+ }catch(error){dailyLogResult.textContent='检查失败。'+error.message}
+ finally{dailyCheckLog.disabled=false}
+};
+async function scanPublishingCLIs(verify=false) {
+ dailyScanning=true;
+ dailyControls();
+ cliScanStatus.textContent=verify?'正在用合成资料验证 Antigravity 的后台命令…':'正在检查本机 CLI 的启动和登录状态…';
+ cliScanStatus.hidden=false;
+ cliScanResults.hidden=true;
+ try{
+  if(verify){
+   const probe=await fetch(base+'/api/daily-publishing/clis/verify-agy',{method:'POST'});
+   const check=await probe.json();
+   if(!probe.ok)throw Error(check.error||'后台验证失败');
+  }
+  const response=await fetch(base+'/api/daily-publishing/clis',{cache:'no-store'});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'扫描失败');
+  if(dailyReady)setPublishingCLIOptions(result.clis,dailyCLI.value||savedDailyCLI);
+  const found=result.clis.filter(agent=>agent.available);
+  const blocked=found.filter(agent=>agent.checks.some(check=>check.state==='blocked')).length;
+  cliScanStatus.textContent=found.length
+   ?'找到 '+found.length+' 个本机入口，'+(blocked?'其中 '+blocked+' 个有阻塞。':'当前自检未发现阻塞。')
+   :'当前搜索路径下未找到受识别的 Agent CLI。';
+  const list=cliScanResults.querySelector('ul');
+  list.replaceChildren(...result.clis.map(agent=>{
+   const state=agent.available
+    ? (agent.publishSupported?'已接入每日发布':'未接入每日发布') : '本机未找到';
+   const item=append(el('li'),el('strong',agent.label),
+    el('span',agent.bundled?'App 内置入口 · '+state:state),
+    agent.path?el('code',agent.path):null);
+   if(agent.backgroundPath&&agent.backgroundPath!==agent.path){
+    item.append(el('code','定时任务入口 '+agent.backgroundPath));
+   }
+   for(const check of agent.checks){
+    const time=check.checkedAt?' · '+new Date(check.checkedAt).toLocaleString():'';
+    item.append(el('p',check.text+time,'cli-check '+check.state));
+   }
+   if(agent.id==='agy'&&agent.checks.some(check=>check.state==='passed')){
+    const button=el('button','验证后台命令','history-open');
+    button.type='button';
+    button.title='仅使用合成任务测试，可能调用模型';
+    button.onclick=()=>scanPublishingCLIs(true);
+    item.append(button);
+   }
+   return item;
+  }));
+  cliScanResults.hidden=false;
+  cliScanResults.open=true;
+ }catch(error){
+  cliScanStatus.textContent='无法扫描本机 CLI。'+error.message;
+ }finally{dailyScanning=false;dailyControls()}
+}
+scanDailyCLIs.onclick=()=>scanPublishingCLIs();
+dailyRun.onclick=()=>updateDaily({action:'run'},()=> '已提交发布。关闭窗口后任务继续运行。');
+settingsDialog.addEventListener('close',()=>{dailyReadId++;clearTimeout(dailyPoll)});
+
+function showLookup() {
+ const form = el('form', undefined, 'activity lookup-form');
+ const dates = el('div', undefined, 'lookup-dates');
+ const start = el('input'), end = el('input');
+ start.type = end.type = 'date';
+ append(dates, append(el('label', '开始日期'), start), append(el('label', '结束日期'), end));
+ const mode = el('select');
+ mode.append(new Option('关键词搜索', 'search'), new Option('自然语言问答', 'answer'));
+ const input = el('textarea');
+ input.rows = 3;
+ input.required = true;
+ const submit = el('button', '搜索', 'history-open');
+ submit.type = 'submit';
+ const hint = el('p', '', 'quiet');
+ const results = el('section');
+ let revision = 0;
+ results.setAttribute('aria-live', 'polite');
+
+ function updateMode() {
+  const asking = mode.value === 'answer';
+  input.placeholder = asking ? '例如：这段时间哪些会议留下了待办？按日期列出。' : '例如：压力传感器';
+  input.maxLength = asking ? 2000 : 200;
+  submit.textContent = asking ? '用 Hermes 回答' : '搜索';
+  hint.textContent = asking ? '留空默认查最近 7 天。问答使用 Hermes 配置的模型和范围内的已发布成果。'
+   : '留空搜索全部已发布日期。多个关键词可用空格分隔。';
+ }
+ updateMode();
+ mode.onchange = updateMode;
+ append(form, append(el('label', '方式'), mode), dates,
+  append(el('label', '搜索内容'), input), hint, submit);
+ append(out, form, results);
+
+ function excerpt(row) {
+  const card = el('article', undefined, 'activity lookup-result');
+  append(card, el('p', row.date + ' · ' + row.kind, 'quiet'), el('h2', row.title),
+   el('p', row.text, 'lookup-text'), documentDetails('打开该日完整复盘', row.path));
+  card.id = 'lookup-source-' + row.id;
+  return card;
+ }
+
+ function coverage(result) {
+  if (!result.calendarDays) return '当前没有发布日期。';
+  return result.from + ' 至 ' + result.to + ' · ' + result.publishedDays + '/' +
+   result.calendarDays + ' 天有成果';
+ }
+
+ async function searchPage(query, range, ticket, offset = 0) {
+  const params = new URLSearchParams({q: query, offset: String(offset), ...range});
+  const response = await fetch(base + '/api/delivery-search?' + params);
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || '读取搜索结果失败');
+  if (ticket !== revision) return;
+  if (!offset) results.replaceChildren(el('p', coverage(result) + ' · ' + result.total + ' 条匹配', 'quiet'));
+  for (const row of result.matches) results.append(excerpt(row));
+  const next = offset + result.matches.length;
+  if (result.matches.length && next < result.total) {
+   const more = el('button', '加载更多', 'history-open');
+   more.onclick = async () => {
+    more.disabled = true;
+    try { await searchPage(query, range, ticket, next); more.remove(); }
+    catch (error) {
+     more.disabled = false;
+     if (ticket === revision) results.append(el('p', error.message, 'quiet'));
+    }
+   };
+   results.append(more);
+  }
+ }
+
+ form.onsubmit = async event => {
+  event.preventDefault();
+  const query = input.value.trim();
+  if (!query) return;
+  const range = {};
+  if (start.value) range.from = start.value;
+  if (end.value) range.to = end.value;
+  const asking = mode.value === 'answer';
+  const ticket = ++revision;
+  submit.disabled = true;
+  results.replaceChildren(el('p', asking ? '正在根据成果整理回答…' : '正在搜索…', 'quiet'));
+  try {
+   if (!asking) {
+    await searchPage(query, range, ticket);
+    return;
+   }
+   const response = await fetch(base + '/api/delivery-answer', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({question: query, ...range}),
+   });
+   const result = await response.json();
+   if (!response.ok) throw Error(result.error || '生成回答失败');
+   const scope = coverage(result) + ' · 使用 ' + result.used + '/' + result.available + ' 条成果';
+   results.replaceChildren(el('p', scope, 'quiet'));
+   if (!result.sections.length) {
+    results.append(el('p', result.message, 'empty'));
+    return;
+   }
+   const answer = el('article', undefined, 'activity');
+   answer.append(el('h2', '回答'));
+   for (const part of result.sections) {
+    const paragraph = el('p', part.text, 'lookup-text');
+    for (const id of part.sourceIds) {
+     const link = el('a', '[' + id + ']', 'lookup-citation');
+     link.href = '#lookup-source-' + id;
+     link.onclick = event => {
+      event.preventDefault();
+      document.getElementById('lookup-source-' + id)?.scrollIntoView();
+     };
+     paragraph.append(link);
+    }
+    answer.append(paragraph);
+   }
+   results.append(answer, el('h2', '引用成果', 'day-heading'));
+   for (const source of result.sources) {
+    const card = excerpt(source);
+    card.querySelector('h2').prepend('[' + source.id + '] ');
+    results.append(card);
+   }
+  } catch (error) {
+   results.replaceChildren(el('p', error.message, 'empty'));
+  } finally {
+   submit.disabled = false;
+  }
+ };
+}
+
+
+function readingShelf(kind, date, query) {
+ const rows = (data.readingCards || []).filter(card=>card.kind===kind && matches(card,query)
+  && (!date || card.history.some(step=>step.date===date)));
+ for (const item of rows) {
+  const card = el('article',undefined,'editorial '+kind);
+  card.append(el('p',item.history.map(step=>step.date).filter((v,i,a)=>!i||v!==a[i-1]).join(' · '),'meta'));
+  card.append(el('h2',item.title));
+  if (kind==='quote') {
+   card.append(el('blockquote',item.quote),el('p',item.context));
+   const back=append(el('details'),el('summary','翻看解读'),el('p',item.reading));
+   card.append(back,el('small','摘自录音机器稿'));
+  } else {
+   if (kind==='choice') {
+    card.append(section('可选方案',item.options),el('h3','取舍依据'),el('p',item.focus));
+   } else {
+    card.append(el('h3','愿望的由来'),el('p',item.reason),el('h3','下一步'),el('p',item.nextStep));
+   }
+   card.append(section('记录中的进展',item.history.map(step=>step.date+' · '+step.text)));
+  }
+  out.append(card);
+ }
+ if (!rows.length) {
+  out.append(el('p',query?'未找到匹配的记录。':'所选日期暂无此类记录。','empty'));
+  if (date && (data.readingCards||[]).some(card=>card.kind===kind)) {
+   const all=el('button','查看全部日期','history-open');
+   all.onclick=()=>{document.querySelector('#date').value='';render()};
+   out.append(all);
+  }
+ }
+}
+
+function reminderControl(title) {
+ const box=el('details',undefined,'reminder-control');
+ const form=el('form'), time=el('input'), submit=el('button','创建提醒'), receipt=el('span');
+ time.type='datetime-local';time.required=true;time.setAttribute('aria-label','提醒日期与本机时间');
+ receipt.setAttribute('role','status');
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  submit.disabled=true;
+  try {
+   const response=await fetch(base+'/api/reading-reminder',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({title,when:time.value})});
+   const result=await response.json();
+   if (!response.ok || !result.created) throw Error(result.error||'创建失败');
+   receipt.textContent='已加入系统提醒事项';
+  } catch(error){receipt.textContent=error.message}
+  finally{submit.disabled=false}
+ };
+ form.append(time,submit,receipt);box.append(el('summary','设为我的提醒'),form);
+ return box;
+}

@@ -5,13 +5,23 @@ import os
 from pathlib import Path
 import re
 from .scenes import resolve_snapshot,digest_bytes
+from .audio_archive import utterance_days
 
 _VERIFIED = set()
 
 
 def evidence(root, identifier):
     if not re.fullmatch(r'ev-[a-f0-9]{24}',identifier):raise ValueError('原文编号无效')
-    snapshot=resolve_snapshot(Path(root)/'产出/大模型分析素材/每日场景-v2')
+    root=Path(root)
+    archive=root/'产出/每日录音归档'
+    if (archive/'latest.json').exists():
+        for _, rows in utterance_days(archive):
+            for row in rows:
+                if row['id']==identifier:return row
+    scenes=root/'产出/大模型分析素材/每日场景-v2'
+    if not (scenes/'latest.json').exists() and not (scenes/'receipt.json').exists():
+        raise ValueError('找不到对应原文')
+    snapshot=resolve_snapshot(scenes)
     receipt=json.loads((snapshot/'receipt.json').read_text())
     for name,sha in receipt['artifacts'].items():
         if not name.endswith('_utterances.json'):continue

@@ -19,14 +19,15 @@ def root_key(root):
     return hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:24]
 
 
-def healthy(config, root):
+def healthy(config, root, minimum_version=0):
     try:
         url=config['url'];parts=urlsplit(url)
         if parts.scheme!='http' or parts.hostname!='127.0.0.1' or not parts.port or parts.query or parts.fragment:return False
         import re
         if not re.fullmatch(r'/[A-Za-z0-9_-]{24,}/',parts.path):return False
         with local_urlopen(url+'api/health',timeout=1) as response:data=json.load(response)
-        return data.get('application')=='soundlog-workbench' and data.get('rootKey')==root_key(root)
+        return (data.get('application')=='soundlog-workbench' and data.get('rootKey')==root_key(root)
+                and data.get('version',0)>=minimum_version)
     except (OSError,ValueError,KeyError):return False
 
 
@@ -38,7 +39,7 @@ def launch(root, open_browser=True):
         if path.exists():
             try:config=json.loads(path.read_text())
             except (OSError,ValueError):pass
-        if not healthy(config,root):
+        if not healthy(config,root,minimum_version=5):
             # Never terminate an unknown process just because a PID or port was recorded.
             with (home/'workbench.log').open('a') as log:
                 process=subprocess.Popen([sys.executable,str(root/'scripts/soundlog_hub.py'),'--root',str(root)],cwd=root,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
@@ -46,7 +47,7 @@ def launch(root, open_browser=True):
                 if process.poll() is not None:raise RuntimeError('工作台启动失败，请查看记忆库/运行/自动管线/workbench.log')
                 try:config=json.loads(path.read_text())
                 except (OSError,ValueError):config={}
-                if healthy(config,root):break
+                if healthy(config,root,minimum_version=5):break
                 time.sleep(.1)
             else:raise RuntimeError('工作台未在10秒内就绪，请查看workbench.log；再次启动将核对已有服务')
         if open_browser:

@@ -8,7 +8,7 @@ from .evidence import day_bounds, digest, read_json
 from .scenes import digest_bytes
 from .store import atomic, write_json
 
-NOTES_PATH = Path('05-日常工具/BasicMemory/笔记')
+NOTES_PATH = Path('05-日常工具/farmersmemory/笔记')
 
 
 def notes_root(root, configured=None):

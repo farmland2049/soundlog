@@ -5,8 +5,9 @@ import json
 import re
 import sys
 from pathlib import Path
-from soundlog_memory.library_tools import library
-from soundlog_memory.scenes import resolve_snapshot,digest_bytes,search_evidence
+from soundlog_memory.audio_access import evidence
+from soundlog_memory.library_tools import library,raw_search
+from soundlog_memory.scenes import digest_bytes
 
 TOOLS=[
  {'name':'soundlog_status','description':'读取交付日期和管线状态','inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
@@ -32,7 +33,9 @@ def call(root,name,args):
  if name=='soundlog_status':return {'catalog':json.loads((delivery/'catalog.json').read_text()),'pipeline':json.loads((home/'state.json').read_text()) if (home/'state.json').exists() else {'state':'uninitialized'}}
  if name=='soundlog_search':
   query=args['query'];terms=query.casefold().split();facts=[f for f in library(delivery) if (not args.get('date') or f['date']==args['date']) and all(term in (f['summary']+' '+' '.join(e['quote'] for e in f['evidence'])).casefold() for term in terms)]
-  raw=search_evidence(scenes,query,day=args.get('date'),limit=100)
+  snapshot=scenes if (scenes/'latest.json').exists() else None
+  by_query=raw_search(root,snapshot,[query],day=args.get('date'),limit=100)
+  raw=by_query[0] if by_query else {'totalMatches':0,'matches':[],'boundary':'暂无可用录音归档'}
   raw['matches']=[annotate_evidence(e,roles) for e in raw['matches']]
   return {'facts':[attributed(f) for f in facts[:100]],'totalFacts':len(facts),'raw':raw,'boundary':'关键词检索可能漏同义表达；事实/身份仍以原文与确认范围为准。'}
  if name=='soundlog_day':return {'date':args['date'],'facts':[attributed(f) for f in library(delivery) if f['date']==args['date']]}
@@ -52,14 +55,7 @@ def call(root,name,args):
   return json.loads((folder/name).read_text())
  if name=='soundlog_evidence':
   if not re.fullmatch(r'ev-[a-f0-9]{24}',args['id']):raise ValueError('证据编号无效')
-  snapshot=resolve_snapshot(scenes);receipt=json.loads((snapshot/'receipt.json').read_text())
-  for name,sha in receipt['artifacts'].items():
-   if name.endswith('_utterances.json'):
-    p=snapshot/name
-    if digest_bytes(p)!=sha:raise ValueError('证据文件已改变')
-    for e in json.loads(p.read_text())['utterances']:
-     if e['id']==args['id']:return annotate_evidence(e,roles)
-  raise ValueError('证据不存在')
+  return annotate_evidence(evidence(root,args['id']),roles)
 
 
 def main():

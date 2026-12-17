@@ -16,6 +16,12 @@ class DailyRecordTests(unittest.TestCase):
         log = '1125\n早一天\n\n1126\n甲\n### 2026-11-26\n乙\n1127\n晚一天'
         self.assertEqual(work_section(log, '2026-11-26'), '甲\n\n乙')
 
+    def test_work_log_recognises_eight_digit_date_headings(self):
+        log = '1127\n二十七\n20261130\n三十\n1201\n十二月一日'
+        self.assertEqual(work_section(log, '2026-11-27'), '二十七')
+        self.assertEqual(work_section(log, '2026-11-30'), '三十')
+        self.assertEqual(work_section(log, '2026-12-01'), '十二月一日')
+
     def test_historical_review_stops_before_target_date_and_binds_references(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -39,6 +45,17 @@ class DailyRecordTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '超出检索回执'):
                 validate_checks(root, [{**check, 'historicalIds': ['unrelated']}],
                                 {'current': {'date': day}}, [day])
+
+    def test_history_dates_compact_sections_and_excludes_target_day(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            (work / '202611.md').write_text(
+                '1127\n无关内容\n### 20261130\n传感器记录\n2026-12-01\n传感器新记录', encoding='utf-8')
+            self.assertEqual(search(work / 'notes', work, '2026-11-30', ['传感器'])['matches'], [])
+            matches = search(work / 'notes', work, '2026-12-01', ['传感器'])['matches']
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0]['date'], '2026-11-30')
+            self.assertEqual(matches[0]['locator'], {'section': '20261130', 'line': 4})
 
     def test_prepare_skips_prior_report_and_updates_index_for_late_archive(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -7,21 +7,15 @@ from pathlib import Path
 
 from soundlog_memory.basic_memory_daily import read_sources, notes_root
 from soundlog_memory.evidence import day_bounds
+from soundlog_memory.work_log import sections
 
 BEGIN = '<!-- soundlog:combined:start -->'
 END = '<!-- soundlog:combined:end -->'
 
 
 def work_section(text, day):
-    short = day[5:].replace('-', '')
-    matches = list(re.finditer(r'^[ \t]*(?:#{1,6}[ \t]+)?(\d{4}-\d{2}-\d{2}|\d{4})[ \t]*$', text, re.M))
-    pieces = []
-    for index, match in enumerate(matches):
-        if match[1] not in (day, short):
-            continue
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        pieces.append(text[match.end():end].strip())
-    return '\n\n'.join(pieces)
+    return '\n\n'.join(text[start:end].strip() for date, _, start, end in sections(text, day[:4])
+                        if date == day)
 
 
 def source(path, transform=None):

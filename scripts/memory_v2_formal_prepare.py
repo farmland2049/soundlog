@@ -13,7 +13,7 @@ from soundlog_memory.scenes import digest_bytes
 
 ROOT = Path(__file__).resolve().parent.parent
 PRIVATE = (ROOT / '记忆库/运行').resolve()
-TARGET = ROOT.parent.parent / '05-日常工具/BasicMemory/笔记'
+TARGET = ROOT.parent.parent / '05-日常工具/farmersmemory/笔记'
 
 
 def validate_live_state(preview):

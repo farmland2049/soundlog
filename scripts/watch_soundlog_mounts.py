@@ -20,9 +20,10 @@ LABEL = 'local.soundlog.mount-monitor'
 def monitor(root):
     runtime = home(root)
     runtime.mkdir(parents=True, exist_ok=True)
-    app = root/'界面/应用/Soundlog.app'
-
     def wake(mounted):
+        bundle_folder = root/'界面/应用'
+        fod = bundle_folder/'Farm One Day.app'
+        app = fod if (fod/'Contents/MacOS/FarmOneDay').is_file() else bundle_folder/'Soundlog.app'
         name = secrets.token_hex(16)
         request = runtime/'mount-wakes'/f'{name}.json'
         write_json(request, {'sources': mounted})
@@ -42,9 +43,11 @@ def monitor(root):
 
 
 def install(root):
-    app = root/'界面/应用/Soundlog.app/Contents/MacOS/Soundlog'
-    if not app.is_file():
-        raise RuntimeError('请先构建 Soundlog.app')
+    bundle_folder = root/'界面/应用'
+    if not any((bundle_folder / name).is_file() for name in (
+        'Farm One Day.app/Contents/MacOS/FarmOneDay', 'Soundlog.app/Contents/MacOS/Soundlog'
+    )):
+        raise RuntimeError('请先构建 Farm One Day.app')
     runtime = home(root)
     runtime.mkdir(parents=True, exist_ok=True)
     agents = Path.home()/'Library/LaunchAgents'

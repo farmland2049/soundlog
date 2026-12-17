@@ -2,11 +2,11 @@
 
 > **核心使命**：构建一套**完全本地离线、隐私安全、硬件无关的音频智能系统**，让日常使用的**普通录音笔**（或任意录音设备）直接拥有并超越当前市面热门 AI 录音/记录/记忆设备（如 Plaud Note、Limitless Pendant、OMI）的核心智能能力。
 
-**打开工作台：双击项目根目录的[启动Soundlog.command](启动Soundlog.command)**。默认直接阅读会议纪要、交谈、事件、待办、知识、创作和跨天复盘；原文、回听和处理过程移至独立调试后台；界面说明见[交互工作台](界面/README.md)。
+**打开工作台：双击 [Farm One Day.app](界面/应用/Farm%20One%20Day.app)**。默认打开每日简报。工作日志从记忆库找线索并回查可读原件，按所选日期自动补写。月度日志直接编辑坚果云 Markdown，工作日志页面可打开 Obsidian「工作管理」库。兼容入口为[启动Soundlog.command](启动Soundlog.command)，用法见[工作台说明](界面/README.md#farm-one-day)。
 
-**开始处理：** 在 Soundlog 对话说“开始”，在成果页点击「开始处理录音」，或运行 `python3 scripts/soundlog_pipeline.py start`。入口完成本机转写、环境声分类、说话人分离、原文对齐及按天归档。
+**开始处理：** 在工作台「设置 → Soundlog」点「开始处理录音」，或运行 `python3 scripts/soundlog_pipeline.py start`。入口完成本机转写、环境声分类、说话人分离、原文对齐及按天归档。
 
-**外部存储接入时处理：** 在工作台「设置 → 录音来源」启用接入自动处理，并填写录音存储的 `/Volumes/卷名/目录`。macOS 登录后的挂载监听器会打开 Soundlog 桌面应用并启动处理。首次安装见[录音来源设置](界面/README.md#录音来源设置与前置导入2026-11-17)。
+**外部存储接入时处理：** 在工作台「设置 → Soundlog → 录音来源」启用接入自动处理，并填写录音存储的 `/Volumes/卷名/目录`。macOS 登录后的挂载监听器会打开桌面应用并启动处理。首次安装见[录音来源设置](界面/README.md#录音来源设置与前置导入2026-11-17)。
 
 **查找项目文件：打开[项目目录](_index.md)**。按程序与流程、当前成果与交付、本机存储查找。逐字稿和正式交付分别从各自的索引进入。
 
@@ -211,9 +211,12 @@ python3 scripts/memory.py search 关键词
 ```bash
 python3 scripts/soundlog_library.py tasks
 python3 scripts/soundlog_library.py ask '当时答应发送什么资料？' --query 仿真 --query 文件
+python3 scripts/soundlog_library.py solve --question <返回的问题编号>
 ```
 
-问答先生成持久化问题与检索证据，由agent阅读、补查并提交带原话引用的回答。程序验证引用后保存 `answer.md/json`；不是静态网页即时调用模型。检索包含已交付保留内容以及当前可用快照中的完整转写，实际范围与每个检索词匹配数在请求文件中保留。
+日常问答在 Farm One Day「搜索与问答」中使用。命令行通过上面的 solve 命令处理原文问题，调用 Hermes CLI。匹配转写来自最新按日录音归档和已交付保留内容，旧安装可回退到场景快照。程序核对原文编号与引文后保存 `answer.md/json`，原始音频由本机提供回听。
+
+常规功能使用项目内的 Swift 音频程序、Python 服务与脚本。自动发布由 macOS LaunchAgent 启动，检索、回听和声纹确认由 Soundlog 服务执行，成果问答和证据问答调用本机 Hermes CLI。Codex 的聊天、内置工具和技能均为可选接入，发布设置中的 Codex CLI 是单独安装的执行器。语义模型服务沿用所选 CLI 的连接配置。
 
 ## 跨天与每周复盘
 
@@ -221,7 +224,12 @@ python3 scripts/soundlog_library.py ask '当时答应发送什么资料？' --qu
 
 ### 每日经历分析与归档
 
-本机可设置每日 09:00（Asia/Shanghai）的 Agent 任务，使用已有归档分析前一天，并发布到 Soundlog 成果页和 Basic Memory。参见[次日上午定时分析](scripts/pipeline-agent.md#次日上午定时分析)。
+在 Farm One Day 的「设置 → Soundlog」中找到每日成果发布，可开关定时、调整本机发布时间、选择发布 CLI、手动发布昨天成果或查看最近回执。发布 CLI 支持本机 Hermes、Codex CLI 和 Claude Code，默认 Hermes，定时和手动发布共用已保存的选择。macOS 登录会话的 LaunchAgent `local.soundlog.daily-delivery` 默认每天 10:00 启动，按北京时间计算前一自然日，并发布到 Soundlog 成果页和 FarmersMemory。录音笔接入仍触发独立的音频处理入口。参见[次日上午定时分析](scripts/pipeline-agent.md#次日上午定时分析)。
+
+- 定时入口为 `python3 scripts/soundlog_daily_runner.py`。加 `--check` 预检，加 `--date YYYY-MM-DD` 补跑指定日期，`--cli` 可指定本次使用的 CLI。`--install` 安装或更新当前 macOS 用户的后台任务。运行回执位于 `记忆库/运行/自动管线/daily-runs/`。
+- 「扫描本机 CLI」查找可执行入口，用定时任务的 PATH 做启动自检，并检查 Codex 和 Claude Code 的登录状态。扫描详情显示实际入口路径、启动失败原因及发布接入状态。「验证后台命令」使用合成任务测试 Antigravity 的无界面 shell 权限，仅保存结果和时间，CLI 二进制变化后需要重新验证。扫描保留当前发布配置。
+- 后台读取不到坚果云工作日志时，回执记录该来源。新日期可用其余可用来源继续取材，已有完整成果在来源暂不可读时保留。补齐文字来源后可手动补跑。
+- 成果页左侧「搜索与问答」支持本机关键词搜索和指定起止日期的自然语言问答。搜索默认覆盖全部已发布日期，问答默认截至最近发布日的 7 天。问答使用 Hermes 配置的模型，只提交范围内选取的成果文本，返回日期覆盖和可点击的来源。长范围优先选取日概括及相关条目，显示实际取材数量。
 
 在 Soundlog 项目运行以下命令。标准工作区会自动定位正式 Basic Memory 笔记目录。独立检出可在子命令前加 `--notes <笔记目录>`，或设置 `SOUNDLOG_BASIC_MEMORY_NOTES`。
 

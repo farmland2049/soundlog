@@ -21,12 +21,14 @@ def normalize(text):
     return ' '.join(unicodedata.normalize('NFKC', text).casefold().split())
 
 
-def atomic(path, text):
+def atomic(path, text, *, mode=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix='.writing-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            if mode is not None:
+                os.fchmod(f.fileno(), mode)
             f.write(text)
             f.flush()
             os.fsync(f.fileno())

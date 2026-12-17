@@ -1,5 +1,83 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Soundlog · 我的记录</title><link rel="stylesheet" href="assets/product.css"><script src="assets/product.js" defer></script></head>
-<body><aside><a class="brand" href="#all">soundlog<span>把重要的事留下来</span></a><nav aria-label="功能导航"><button data-view="all">每日记录</button><button data-view="meeting">会议纪要</button><button data-view="conversation">交谈记录</button><button data-view="event">生活与事件</button><button data-view="actions">待办与开口项</button><div class="nav-separator"></div><button data-view="knowledge">学习与知识</button><button data-view="writing">创作素材</button><button data-view="reviews">跨天复盘</button><div class="nav-separator"></div><button data-view="history">处理历史</button></nav><a class="debug" href="debug/">调试后台 ↗</a></aside><div class="workspace"><header><span>我的声音记录</span><div class="header-actions"><span id="run-status" role="status"></span><div id="pipeline-progress" class="pipeline-progress" data-state="idle"><div class="progress-caption"><span id="pipeline-stage">等待开始</span><span id="pipeline-stage-count">0/3</span></div><div id="pipeline-progress-track" class="progress-track" role="progressbar" aria-label="整条处理管线进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><div id="pipeline-progress-fill" class="progress-fill"></div><div class="progress-ticks" aria-hidden="true"><span></span><span></span><span></span></div></div></div><button id="start-run" class="start-run">开始处理录音</button><button id="open-settings">设置</button><button id="refresh" aria-label="刷新成果">↻ 刷新</button></div></header><main><div class="intro"><p class="eyebrow">SOUNDLOG JOURNAL</p><h1 id="title">每日记录</h1><p id="description">会议、交谈和生活里值得留下的事。</p></div><div id="filters"><label>日期 <select id="date"><option value="">全部日期</option></select></label><input id="search" type="search" aria-label="搜索成果" placeholder="搜索主题或内容"></div><section id="content" aria-live="polite">正在打开记录…</section></main></div><dialog id="settings-dialog" aria-labelledby="settings-heading">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Farm One Day</title><link rel="stylesheet" href="assets/product.css"><link rel="stylesheet" href="assets/fod.css"><script src="assets/fod.js" defer></script><script src="assets/product.js" defer></script></head>
+<body><aside><a class="brand fod-brand" href="#all"><span class="fod-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Farm One Day</span></a><nav aria-label="工作台导航"><section class="nav-group fod-primary"><button data-view="all">每日简报</button><button data-view="worklog"><span aria-hidden="true" class="fod-worklog-icon"></span>工作日志</button></section><section class="nav-group"><h2>日记</h2><button data-view="timeline">一日时间轴</button><button data-view="health">健康记录</button><button data-view="quote">念念不忘</button></section><section class="nav-group"><h2>行动</h2><button data-view="meeting">会议纪要</button><button data-view="conversation">交谈记录</button><button data-view="event">生活与事件</button><button data-view="actions">待办与跟进</button><button data-view="choice">抉择</button><button data-view="wish">愿望</button></section><section class="nav-group"><h2>积累</h2><button data-view="knowledge">学习与知识</button><button data-view="writing">创作素材</button><button data-view="reviews">跨天复盘</button><button data-view="lookup">搜索与问答</button></section></nav></aside><div class="workspace"><header class="fod-header"><div class="header-actions"><button id="open-settings" class="fod-settings-button"><span aria-hidden="true">⚙</span> 设置</button><button id="refresh" aria-label="刷新成果">↻ 刷新</button></div></header><main><section id="fod-reading"><p id="fod-legacy-history" hidden><a class="fod-secondary" href="debug/#history" target="_blank" rel="noopener">在 Soundlog 调试后台查看文件处理历史 ↗</a></p><div class="intro"><h1 id="title">每日记录</h1><p id="description">会议、交谈和生活里值得留下的事。</p></div><div id="filters"><label>日期 <select id="date"><option value="">全部日期</option></select></label><button type="button" class="fod-secondary" id="fod-day-link">查看工作日志</button><input id="search" type="search" aria-label="搜索成果" placeholder="搜索主题或内容"></div><fieldset id="reading-format" hidden><legend>纪要版式</legend><label><input type="radio" name="layout" value="report" checked>经典报告</label><label><input type="radio" name="layout" value="time">时间回顾</label><label><input type="radio" name="layout" value="notes">精读笔记</label></fieldset><section id="content" aria-live="polite">正在打开记录…</section></section>
+<section id="fod-worklog" hidden aria-labelledby="fod-worklog-title">
+ <div class="fod-worklog-heading"><div><h1 id="fod-worklog-title">工作日志</h1>
+ <p>按日期回查资料，把有依据的工作补进坚果云日志。</p></div>
+ <button type="button" id="fod-obsidian" class="fod-secondary">Obsidian · 工作管理 ↗</button>
+ </div>
+ <form id="fod-range" class="fod-range">
+  <label>开始日期<input id="fod-from" type="date" required></label>
+  <label>结束日期<input id="fod-to" type="date" required></label>
+  <button type="submit" class="fod-primary-button">执行补写</button>
+ </form>
+ <p id="fod-status" class="fod-status" role="status" aria-live="polite"></p>
+ <section id="fod-month" aria-labelledby="fod-month-title">
+ <h2 id="fod-month-title">月度日志</h2>
+ <div class="fod-month-toolbar">
+  <label>月份 <select id="fod-month-picker"></select></label>
+  <span id="fod-month-file"></span>
+  <button type="button" id="fod-month-reload" class="fod-secondary">重新读取</button>
+  <button type="button" id="fod-month-save" class="fod-primary-button" disabled>保存修改</button>
+ </div>
+ <label class="fod-visually-hidden" for="fod-month-editor">工作日志 Markdown 正文</label>
+ <textarea id="fod-month-editor" spellcheck="false" disabled></textarea>
+ <p id="fod-month-status" class="fod-status" role="status" aria-live="polite"></p>
+ </section>
+</section>
+</main></div>
+<dialog id="settings-dialog" aria-labelledby="settings-heading">
 <div class="settings-title"><h2 id="settings-heading">设置</h2><button type="button" id="close-settings" aria-label="关闭设置">×</button></div>
-<form id="sources-form" class="settings-section"><h3>录音来源</h3><label class="memo-option"><input id="source-memos" type="checkbox"> 导入当天的语音备忘录</label><p class="quiet">只读取本机已下载、已结束的录音；不可访问时自动跳过。</p><label for="source-directories">外部录音目录</label><textarea id="source-directories" rows="5" placeholder="每行一个完整目录，例如 /Volumes/录音笔/RECORD"></textarea><p class="quiet">支持多个目录及子目录。未连接时跳过；按录制时间命名，重复文件不再导入。</p><label class="memo-option"><input id="source-auto-mount" type="checkbox"> 外部存储接入时自动处理</label><p class="quiet">匹配设置中的 /Volumes/ 路径后，自动打开 Soundlog 并启动处理。</p><p id="settings-status" role="status"></p><div class="settings-buttons"><button type="submit" class="start-run">保存录音来源</button></div></form></dialog></body></html>
+<div class="fod-setting-tabs" role="tablist" aria-label="设置分类">
+ <button type="button" role="tab" id="fod-tab-soundlog" aria-controls="fod-setting-soundlog" data-setting="soundlog" aria-selected="true">Soundlog</button>
+ <button type="button" role="tab" id="fod-tab-memory" aria-controls="fod-setting-memory" data-setting="memory" aria-selected="false" tabindex="-1">FarmersMemory</button>
+ <button type="button" role="tab" id="fod-tab-farmland" aria-controls="fod-setting-farmland" data-setting="farmland" aria-selected="false" tabindex="-1">Farmland</button>
+ <button type="button" role="tab" id="fod-tab-worklog" aria-controls="fod-setting-worklog" data-setting="worklog" aria-selected="false" tabindex="-1">工作日志</button>
+</div>
+<section id="fod-setting-soundlog" role="tabpanel" aria-labelledby="fod-tab-soundlog">
+<div class="settings-section fod-soundlog-tools"><h3>录音处理</h3><div class="fod-inline-actions"><button id="start-run" class="start-run">开始处理录音</button><a class="debug fod-secondary" href="debug/" target="_blank" rel="noopener">打开 Soundlog 调试后台 <span aria-hidden="true">↗</span></a></div>
+ <div class="fod-recording-status"><span id="run-status" role="status"></span><div id="pipeline-progress" class="pipeline-progress" data-state="idle"><div class="progress-caption"><span id="pipeline-stage">等待开始</span><span id="pipeline-stage-count">0/3</span></div><div id="pipeline-progress-track" class="progress-track" role="progressbar" aria-label="整条处理管线进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><div id="pipeline-progress-fill" class="progress-fill"></div><div class="progress-ticks" aria-hidden="true"><span></span><span></span><span></span></div></div></div></div>
+</div>
+<form id="daily-publishing-form" class="settings-section">
+ <h3>每日成果发布</h3>
+ <p class="quiet">整理昨天已有的资料，发布到 Soundlog 和 FarmersMemory。</p>
+ <div class="publishing-controls">
+  <label class="memo-option"><input id="daily-enabled" type="checkbox" disabled> 启用定时发布</label>
+  <label class="publishing-clock">每天 <input id="daily-time" type="time" step="60" required disabled> 本机时间</label>
+ </div>
+ <label class="publishing-engine" for="daily-cli">发布 CLI</label>
+ <div class="publishing-cli-controls">
+  <select id="daily-cli" required disabled></select>
+  <button type="button" id="scan-daily-clis" class="history-open">扫描本机 CLI</button>
+ </div>
+ <p id="daily-schedule" class="quiet" role="status"></p>
+ <p id="daily-changes" class="quiet" hidden>设置已修改，保存后可手动发布。</p>
+ <p id="daily-cli-scan-status" class="quiet" role="status" hidden></p>
+ <details id="daily-cli-scan-results" hidden>
+  <summary>扫描详情</summary>
+  <ul></ul>
+ </details>
+ <div class="publishing-receipt">
+  <p id="daily-run-status" role="status">正在读取发布状态…</p>
+  <p id="daily-run-details" class="quiet" hidden></p>
+ </div>
+ <button type="button" class="history-open" id="daily-retry" hidden>重新读取设置</button>
+ <button type="button" class="history-open" id="daily-check-log">检查昨天的工作日志</button>
+ <p id="daily-log-result" class="quiet" role="status" hidden></p>
+ <p id="daily-settings-status" role="status" hidden></p>
+ <div class="settings-buttons">
+  <button type="button" id="run-daily" class="history-open" disabled>发布昨天成果</button>
+  <button type="submit" class="start-run" disabled>保存发布设置</button>
+ </div>
+</form>
+<form id="sources-form" class="settings-section"><h3>录音来源</h3><label class="memo-option"><input id="source-memos" type="checkbox"> 导入当天的语音备忘录</label><p class="quiet">只读取本机已下载、已结束的录音；不可访问时自动跳过。</p><label for="source-directories">外部录音目录</label><textarea id="source-directories" rows="5" placeholder="每行一个完整目录，例如 /Volumes/录音笔/RECORD"></textarea><p class="quiet">支持多个目录及子目录。未连接时跳过；按录制时间命名，重复文件不再导入。</p><label class="memo-option"><input id="source-auto-mount" type="checkbox"> 外部存储接入时自动处理</label><p class="quiet">匹配设置中的 /Volumes/ 路径后，自动打开 Soundlog 并启动处理。</p><p id="settings-status" role="status"></p><div class="settings-buttons"><button type="submit" class="start-run">保存录音来源</button></div></form></section>
+<section id="fod-setting-memory" role="tabpanel" aria-labelledby="fod-tab-memory" hidden>
+ <div class="settings-section"><h3>记忆与归档</h3><p>在归档中心管理资料来源、定时归档、执行引擎，并检索已保存的笔记。</p><button type="button" class="fod-primary-button" data-open-app="memory">打开 FarmersMemory 归档中心</button><p role="status"></p></div>
+</section>
+<section id="fod-setting-farmland" role="tabpanel" aria-labelledby="fod-tab-farmland" hidden>
+ <div class="settings-section"><h3>知识库</h3><p>在 Farmland 管理资料源、扫描更新、检索和回查原文。</p><button type="button" class="fod-primary-button" data-open-app="farmland">打开 Farmland</button><p role="status"></p></div>
+</section>
+<section id="fod-setting-worklog" role="tabpanel" aria-labelledby="fod-tab-worklog" hidden>
+ <div class="settings-section"><h3>写入位置</h3><p>坚果云「工作管理 → 工作日志」中的月度 Markdown 文件。补写会从 FarmersMemory 和 Soundlog 定位工作线索，核对可读原件或逐句转写，只写入能找到依据的内容。</p></div>
+</section>
+</dialog></body></html>

@@ -1,11 +1,12 @@
 # Soundlog 项目目录
 
-日常使用从[启动 Soundlog](启动Soundlog.command)进入。开发维护先看[项目说明](README.md)、[需求说明](需求说明.md)和[当前进展](PROJECT_STATUS.md)。
+日常使用从 [Farm One Day.app](界面/应用/Farm%20One%20Day.app) 进入。开发维护先看[项目说明](README.md)、[需求说明](需求说明.md)和[当前进展](PROJECT_STATUS.md)。
 
 ## 1. 程序与流程
 
 | 找什么 | 入口 | 放什么 |
 | --- | --- | --- |
+| 工作日志 | [工作台说明](界面/README.md#farm-one-day) | 按日期回查原件并自动补写，按月编辑坚果云日志和打开 Obsidian 工作管理库 |
 | 启动应用 | [启动Soundlog.command](启动Soundlog.command)、[界面/](界面/) | 启动入口、macOS 应用和工作台前端 |
 | 执行处理与续跑 | [soundlog_pipeline.py](scripts/soundlog_pipeline.py)、[管线操作说明](scripts/pipeline-agent.md) | 处理入口、阶段顺序、输入输出和完成条件 |
 | 音频处理 | [Sources/](Sources/)、[process-inbox.sh](scripts/process-inbox.sh) | Swift 音频引擎、命令行程序、收件箱处理和归档脚本 |

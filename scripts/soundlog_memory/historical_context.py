@@ -5,9 +5,9 @@ from pathlib import Path
 from .basic_memory_daily import read_sources
 from .evidence import day_bounds, digest, read_json
 from .store import write_json
+from .work_log import sections
 
 DATE = re.compile(r'^(\d{4}-\d{2}-\d{2})(?:$|[-_])')
-WORK_DAY = re.compile(r'^[ \t]*(?:#{1,6}[ \t]+)?(\d{4}-\d{2}-\d{2}|\d{4})[ \t]*$', re.M)
 
 
 def search(notes, work_log, day, terms, *, limit=24):
@@ -74,15 +74,11 @@ def search(notes, work_log, day, terms, *, limit=24):
         except (OSError, UnicodeError):
             unavailable.append(str(path))
             continue
-        sections = list(WORK_DAY.finditer(body))
-        for i, heading in enumerate(sections):
-            label = heading[1]
-            when = f'{month[:4]}-{label[:2]}-{label[2:]}' if len(label) == 4 else label
+        for when, label, start, end in sections(body, month[:4]):
             if when >= day:
                 continue
-            end = sections[i + 1].start() if i + 1 < len(sections) else len(body)
-            for number, line in enumerate(body[heading.end():end].splitlines(),
-                                          body.count('\n', 0, heading.end()) + 1):
+            for number, line in enumerate(body[start:end].splitlines(),
+                                          body.count('\n', 0, start) + 1):
                 add('workLog', when, path, line, {'section': label, 'line': number})
 
     # Keep written event anchors visible alongside matches from long recordings.

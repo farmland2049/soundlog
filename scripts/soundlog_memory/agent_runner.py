@@ -5,17 +5,52 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 from . import product_view
 from .store import write_json
 
 
 AGENTS = {'codex': 'Codex', 'claude': 'Claude Code', 'hermes': 'Hermes'}
-DEFAULT_SETTINGS = {'agent': 'codex', 'model': ''}
+OTHER_CLIS = {'agentapi': 'Antigravity AgentAPI', 'agy': 'Antigravity CLI',
+              'dsh': 'DeepSeek Harness', 'workbuddy': 'WorkBuddy CLI',
+              'codebuddy': 'CodeBuddy CLI', 'cursor-agent': 'Cursor CLI',
+              'gemini': 'Gemini CLI', 'opencode': 'OpenCode', 'aider': 'Aider'}
+WORKBUDDY_CLI = Path('WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy')
+DEFAULT_SETTINGS = {'agent': 'hermes', 'model': ''}
 
 
-def _executable(agent):
-    return shutil.which(agent) or shutil.which(str(Path.home()/'.local/bin'/agent))
+def background_path():
+    return ':'.join([str(Path.home()/'.local/bin'), '/opt/homebrew/bin',
+                     '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])
+
+
+def _executable(agent, *, search_path=None):
+    home = Path.home()
+    directories = (home/'.local/bin', home/'.gemini/antigravity/bin',
+                   Path('/opt/homebrew/bin'), Path('/usr/local/bin'),
+                   home/'.cargo/bin', home/'.npm-global/bin')
+    executable = shutil.which(agent, path=search_path)
+    if executable is None:
+        executable = next((found for folder in directories
+                           if (found := shutil.which(str(folder/agent))) is not None), None)
+    if executable is None and agent == 'workbuddy':
+        executable = next((found for folder in (home/'Applications', Path('/Applications'))
+                           if (found := shutil.which(str(folder/WORKBUDDY_CLI))) is not None), None)
+    return str(Path(executable).absolute()) if executable else None
+
+
+def cli_options(*, include_discovered=False):
+    candidates = {**AGENTS, **OTHER_CLIS} if include_discovered else AGENTS
+    rows = []
+    for agent, label in candidates.items():
+        path = _executable(agent)
+        if path or agent in AGENTS:
+            bundled = bool(path and agent == 'workbuddy'
+                           and Path(path).parts[-len(WORKBUDDY_CLI.parts):] == WORKBUDDY_CLI.parts)
+            rows.append({'id': agent, 'label': label, 'available': bool(path),
+                         'path': path, 'publishSupported': agent in AGENTS, 'bundled': bundled})
+    return rows
 
 
 def _validate_settings(data):
@@ -35,10 +70,7 @@ def settings(pipeline):
 
 
 def settings_view(pipeline):
-    return {**settings(pipeline), 'agents': [
-        {'id': agent, 'label': label, 'available': bool(_executable(agent))}
-        for agent, label in AGENTS.items()
-    ]}
+    return {**settings(pipeline), 'agents': cli_options()}
 
 
 def save_settings(pipeline, data):
@@ -47,6 +79,37 @@ def save_settings(pipeline, data):
         raise ValueError(f'本机找不到 {AGENTS[selected["agent"]]} 命令')
     write_json(pipeline.home/'agent-settings.json', selected)
     return selected
+
+
+def hermes_json(pipeline, prompt):
+    executable = _executable('hermes')
+    if not executable:
+        raise RuntimeError('本机找不到 Hermes CLI')
+    command = [executable, 'chat', '--query-file', '-', '--oneshot', '--ignore-rules',
+               '--toolsets', 'bot_room', '--max-turns', '1', '--format', 'stream-json', '--reasoning', 'minimal', '--source', 'tool']
+    selected = settings(pipeline)
+    if selected['agent'] == 'hermes' and selected['model']:
+        command.extend(['--model', selected['model']])
+    try:
+        with TemporaryDirectory(prefix='soundlog-answer-') as directory:
+            result = subprocess.run(command, input=prompt, cwd=directory, text=True,
+                                    capture_output=True, timeout=85)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError('Hermes 回答超时，可缩小取材范围后重试') from error
+    if result.returncode:
+        raise RuntimeError(f'Hermes 生成失败（退出码 {result.returncode}）')
+    for line in reversed(result.stdout.splitlines()):
+        try:
+            event = json.loads(line)
+            if event.get('type') != 'result' or event.get('exit_code') != 0:
+                continue
+            match = re.fullmatch(r'(?s)\s*<soundlog-answer>\s*(.*?)\s*</soundlog-answer>\s*',
+                                 event['text'])
+            return json.loads(match[1]) if match else None
+        except (ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return None
+
 
 
 def pending_questions(pipeline):

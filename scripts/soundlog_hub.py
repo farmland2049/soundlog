@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Loopback-only workbench with persistent agent-question queue."""
 import argparse
+from collections import deque
 import json
 import mimetypes
 import re
 import secrets
+import subprocess
 import threading
 import time
-from soundlog_memory import agent_runner, mount_trigger, product_view, workbench_view
+import soundlog_daily_runner as daily_runner
+from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, mount_trigger, product_view, question_runner, workbench_view
+from soundlog_memory.fod_worklog import WorkLogWorkbench
 from soundlog_memory.store import write_json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -46,9 +50,61 @@ def markdown_html(text):
 
 def handler(root,token):
  root=Path(root).resolve(); pipeline=Pipeline(root);prefix='/'+token
+ fod_worklog=WorkLogWorkbench(pipeline.notes,pipeline.home,workspace=root.parents[1])
  run_lock=threading.Lock()
+ answer_lock=threading.Lock()
+ question_lock=threading.Lock()
+ question_queue=deque()
+ question_jobs={}
+ question_worker=False
+ daily_control_lock=threading.Lock()
+ cli_probe_lock=threading.Lock()
+ manual_daily=None
  stop=threading.Event()
  last_access=time.monotonic()
+
+ def start_question(identifier):
+  nonlocal question_worker
+  if not isinstance(identifier,str) or not re.fullmatch(r'question-[a-f0-9]{24}',identifier):
+   raise ValueError('问题编号无效')
+  folder=pipeline.home/'questions'/identifier
+  if not (folder/'request.json').is_file():raise ValueError('问题不存在')
+  if (folder/'answer.json').is_file():return 'answered'
+  with question_lock:
+   if identifier in question_jobs:return question_jobs[identifier]
+   question_queue.append(identifier)
+   question_jobs[identifier]='queued'
+   if not question_worker:
+    question_worker=True
+    try:threading.Thread(target=answer_questions,daemon=True).start()
+    except RuntimeError:
+     question_worker=False
+     question_queue.pop()
+     question_jobs.pop(identifier)
+     raise
+  return 'queued'
+
+ def answer_questions():
+  nonlocal question_worker
+  while True:
+   with question_lock:
+    if not question_queue:
+     question_worker=False
+     return
+    identifier=question_queue.popleft()
+    question_jobs[identifier]='processing'
+   try:
+    question_runner.solve(pipeline,identifier)
+   except (OSError,ValueError,KeyError,TypeError,RuntimeError):
+    pass  # The runner persists the failure on the request.
+   finally:
+    with question_lock:question_jobs.pop(identifier,None)
+
+ def daily_status():
+  result=daily_runner.schedule_view(pipeline)
+  if manual_daily is not None and manual_daily.poll() is None:
+   result['running']=True
+  return result
 
  def pending_wakes():
   folder=pipeline.home/'mount-wakes'
@@ -162,12 +218,26 @@ def handler(root,token):
     if path==prefix+'/debug':
      self.send_response(302);self.send_header('Location',prefix+'/debug/');self.end_headers();return
     if path==prefix+'/debug/':self.reply(200,(UI_ROOT/'index.html').read_bytes(),'text/html; charset=utf-8');return
+    if path.startswith(prefix+'/api/fod/'):
+     params=parse_qs(url.query)
+     param=lambda key:params.get(key,[''])[0]
+     if path==prefix+'/api/fod/months':
+      self.reply(200,{'months':fod_worklog.months()});return
+     if path==prefix+'/api/fod/month':
+      self.reply(200,fod_worklog.read_month(param('month')));return
+    if path==prefix+'/api/garmin-health':
+     from soundlog_memory.garmin_health import read
+     self.reply(200,read(pipeline.notes));return
     if path==prefix+'/api/products':
-     from soundlog_memory.product_view import results
-     self.reply(200,results(pipeline));return
+     self.reply(200,daily_runner.reading_results(pipeline));return
+    if path==prefix+'/api/delivery-search':
+     params=parse_qs(url.query)
+     query=lambda name, default=None:params.get(name,[default])[0]
+     result=delivery_lookup.search(pipeline,query('q'),query('from'),query('to'),int(query('offset','0')))
+     self.reply(200,result);return
     if path.startswith(prefix+'/assets/'):
      name=path[len(prefix+'/assets/'):]
-     if name not in {'app.css','app.js','personal.js','product.css','product.js'}:raise ValueError('界面资源不存在')
+     if name not in {'app.css','app.js','personal.js','product.css','product.js','fod.css','fod.js'}:raise ValueError('界面资源不存在')
      self.reply(200,(UI_ROOT/name).read_bytes(),'text/css; charset=utf-8' if name.endswith('.css') else 'text/javascript; charset=utf-8');return
     if path.startswith(prefix+'/audio/'):
      self.send_audio(path[len(prefix+'/audio/'):]);return
@@ -187,7 +257,7 @@ def handler(root,token):
      self.reply(200,view(root));return
     if path==prefix+'/api/health':
      import hashlib
-     self.reply(200,{'application':'soundlog-workbench','version':2,'rootKey':hashlib.sha256(str(root).encode()).hexdigest()[:24]});return
+     self.reply(200,{'application':'soundlog-workbench','version':5,'rootKey':hashlib.sha256(str(root).encode()).hexdigest()[:24]});return
     if path==prefix+'/api/history':
      from soundlog_memory.processing_history import history
      self.reply(200,history(pipeline));return
@@ -196,6 +266,14 @@ def handler(root,token):
      self.reply(200,settings(root));return
     if path==prefix+'/api/agent-settings':
      self.reply(200,agent_runner.settings_view(pipeline));return
+    if path==prefix+'/api/daily-publishing/work-log':
+     self.reply(200,daily_runner.check_work_log(pipeline));return
+    if path==prefix+'/api/daily-publishing/clis':
+     self.reply(200,{'clis':cli_diagnostics.scan(pipeline)});return
+    if path==prefix+'/api/daily-publishing':
+     with daily_control_lock:
+      self.reply(200,daily_status())
+     return
     if path==prefix+'/api/audio-imports':
      p=pipeline.home/'audio-import-receipt.json'
      self.reply(200,json.loads(p.read_text()) if p.exists() else {'copied':0,'duplicates':0,'skipped':0,'notes':[]});return
@@ -223,7 +301,11 @@ def handler(root,token):
       state='waiting';message='仍有待处理录音，可再次启动处理。'
      else:
       state='idle';message=''
-     self.reply(200,{'state':state,'message':message,'agentPrompt':None,
+     analysis=daily_runner.active_analysis(pipeline)
+     pointer=pipeline.delivery/'product-views/latest.json'
+     revision=json.loads(pointer.read_text())['id'] if pointer.exists() else None
+     self.reply(200,{'state':state,'phase':phase,'analysisDate':analysis['date'] if analysis else None,
+                     'productsRevision':revision,'message':message,'agentPrompt':None,
                      'updatedDates':status.get('updatedDates',[]),
                      'trigger':status.get('trigger'),'resultState':status.get('resultState'),
                      'runId':status.get('runId'),
@@ -255,7 +337,12 @@ def handler(root,token):
        extra=json.loads(retrieval.read_text());request={**request,'facts':request['facts']+extra['facts'],'rawEvidence':request.get('rawEvidence',[])+extra['rawEvidence']}
       sources={e['id']:e for f in request['facts'] for e in f['evidence']}
       for part in request.get('rawEvidence',[]):sources.update({e['id']:e for e in part['matches']})
-      rows.append({'createdAt':(folder/'request.json').stat().st_mtime,'sources':sources,'id':folder.name,'question':request['question'],'state':'answered' if answer else status['state'],'error':status.get('error'),'answer':answer})
+      with question_lock:active=question_jobs.get(folder.name)
+      if answer:state='answered'
+      elif active:state=active
+      elif status['state']=='processing' and not question_runner.is_solving(folder):state='interrupted'
+      else:state=status['state']
+      rows.append({'createdAt':(folder/'request.json').stat().st_mtime,'sources':sources,'id':folder.name,'question':request['question'],'state':state,'error':status.get('error') if state=='failed' else None,'answer':answer})
      self.reply(200,sorted(rows,key=lambda r:r['createdAt'],reverse=True));return
     if path==prefix+'/api/overview':
      catalog=json.loads((pipeline.delivery/'catalog.json').read_text());links=[{'title':'全部日期检索','path':'index.html'},{'title':'事项跟踪','path':'task-tracking.md'}]
@@ -283,7 +370,7 @@ def handler(root,token):
      else:self.reply(200,file.read_bytes(),kind+'; charset=utf-8')
      return
     self.send_error(404)
-   except (OSError,ValueError,KeyError,TypeError) as e:self.reply(400,{'error':str(e)})
+   except (OSError,ValueError,KeyError,TypeError,RuntimeError) as e:self.reply(400,{'error':str(e)})
   def do_HEAD(self):
    if not self.allowed():self.send_error(404);return
    path=urlsplit(self.path).path
@@ -312,6 +399,89 @@ def handler(root,token):
     except (BrokenPipeError,ConnectionResetError):pass
   def do_POST(self):
    if not self.allowed():self.send_error(404);return
+   path=urlsplit(self.path).path
+   if path.startswith(prefix+'/api/fod/'):
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     maximum=16*1024*1024 if path==prefix+'/api/fod/save-month' else 16384
+     if self.headers.get_content_type()!='application/json' or not 0<length<=maximum:
+      raise ValueError('工作日志请求格式无效。')
+     body=json.loads(self.rfile.read(length))
+     if not isinstance(body,dict):raise ValueError('工作日志请求格式无效。')
+     if path==prefix+'/api/fod/execute':
+      result=fod_worklog.execute(**body)
+     elif path==prefix+'/api/fod/save-month':
+      result=fod_worklog.save_month(**body)
+     elif path==prefix+'/api/fod/open' and body.get('app')=='obsidian':
+      subprocess.run(['/usr/bin/open',fod_worklog.obsidian_uri()],check=True,timeout=12,capture_output=True)
+      result={'opened':True}
+     elif path==prefix+'/api/fod/open':
+      apps={
+       'memory':pipeline.notes.parent/'farmersmemory归档中心.app' if pipeline.notes else None,
+       'farmland':root.parent/'farmland/releases/Farmland.app',
+      }
+      app=apps.get(body['app'])
+      if app is None or not app.is_dir():raise ValueError('未找到已安装的管理应用。')
+      subprocess.run(['/usr/bin/open','-a',str(app)],check=True,timeout=12,capture_output=True)
+      result={'opened':True}
+     else:
+      self.send_error(404);return
+     self.reply(200,result)
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
+     self.reply(400,{'error':str(error)})
+    return
+   if urlsplit(self.path).path==prefix+'/api/reading-reminder':
+    from soundlog_memory.reading_reminder import create
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=4096:raise ValueError('提醒请求长度无效')
+     payload=json.loads(self.rfile.read(length))
+     self.reply(200,create(payload['title'],payload['when']))
+    except (KeyError,TypeError,ValueError) as error:self.reply(400,{'error':str(error)})
+    return
+   if urlsplit(self.path).path==prefix+'/api/daily-publishing/clis/verify-agy':
+    if not cli_probe_lock.acquire(blocking=False):
+     self.reply(409,{'error':'正在验证 Antigravity 后台命令'});return
+    try:
+     self.reply(200,cli_diagnostics.verify_agy_command(pipeline))
+    except (OSError,ValueError) as error:
+     self.reply(400,{'error':str(error)})
+    finally:cli_probe_lock.release()
+    return
+   if urlsplit(self.path).path==prefix+'/api/daily-publishing':
+    nonlocal manual_daily
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=2048:raise ValueError('每日发布设置长度无效')
+     request=json.loads(self.rfile.read(length))
+     if not isinstance(request,dict):raise ValueError('每日发布请求无效')
+     with daily_control_lock:
+      if daily_status()['running']:
+       self.reply(409,{'error':'已有每日发布正在运行'});return
+      if request=={'action':'run'}:
+       if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')
+       manual_daily=daily_runner.start_manual(pipeline)
+       self.reply(202,daily_status());return
+      if set(request) not in ({'enabled','time'},{'enabled','time','cli'}):
+       raise ValueError('每日发布设置无效')
+      self.reply(200,daily_runner.save_schedule(pipeline,**request))
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+     self.reply(400,{'error':str(error)})
+    return
+   if urlsplit(self.path).path==prefix+'/api/delivery-answer':
+    if not answer_lock.acquire(blocking=False):
+     self.reply(409,{'error':'已有一个问题正在回答'});return
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=16384:raise ValueError('请求长度无效')
+     body=json.loads(self.rfile.read(length))
+     if not isinstance(body,dict):raise ValueError('问答请求无效')
+     self.reply(200,delivery_lookup.answer(pipeline,body.get('question'),body.get('from'),body.get('to')))
+    except (ValueError,TypeError) as error:self.reply(400,{'error':str(error)})
+    except RuntimeError as error:self.reply(502,{'error':str(error)})
+    except (OSError,KeyError):self.reply(500,{'error':'读取已发布成果失败'})
+    finally:answer_lock.release()
+    return
    if urlsplit(self.path).path==prefix+'/api/agent-settings':
     try:
      length=int(self.headers.get('Content-Length','0'))
@@ -341,24 +511,36 @@ def handler(root,token):
    if urlsplit(self.path).path==prefix+'/api/run':
     wake=parse_qs(urlsplit(self.path).query).get('trigger')==['mount']
     self.reply(202,{'state':start_run(wake=wake)});return
+   if urlsplit(self.path).path==prefix+'/api/questions/retry':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=2048:raise ValueError('请求长度无效')
+     body=json.loads(self.rfile.read(length))
+     self.reply(202,{'state':start_question(body['id'])})
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:self.reply(400,{'error':str(error)})
+    return
    if urlsplit(self.path).path!=prefix+'/api/questions':self.send_error(404);return
    try:
     length=int(self.headers.get('Content-Length','0'))
     if not 0<length<=16384:raise ValueError('请求长度无效')
-    body=json.loads(self.rfile.read(length));question=body.get('question','');queries=body.get('queries',[])
+    body=json.loads(self.rfile.read(length))
+    if not isinstance(body,dict) or type(body.get('autoAnswer',False)) is not bool:raise ValueError('问答请求无效')
+    question=body.get('question','');queries=body.get('queries',[])
     if not isinstance(question,str) or not question.strip() or len(question)>2000 or not isinstance(queries,list) or len(queries)>12 or any(not isinstance(q,str) or len(q)>100 for q in queries):raise ValueError('问题或检索词无效')
     # Agent expands these terms before answering; the phrase alone is not treated as exhaustive retrieval.
-    if not queries:queries=[question.strip()[:100]]
+    if not queries:queries=question_runner.suggested_terms(question.strip()) if body.get('autoAnswer') else [question.strip()[:100]]
     snapshot=pipeline.scenes if (pipeline.scenes/'latest.json').exists() else None
     with pipeline.lock():result=ask(pipeline.delivery,pipeline.home,question,queries,snapshot,project_root=root)
+    if body.get('autoAnswer'):result['state']=start_question(result['id'])
     self.reply(201,result)
-   except (OSError,ValueError,KeyError,TypeError) as e:self.reply(400,{'error':str(e)})
+   except (OSError,ValueError,KeyError,TypeError,RuntimeError) as e:self.reply(400,{'error':str(e)})
  def stop_after_idle(server):
   while not stop.wait(5):
    if time.monotonic()-last_access<90 or not run_lock.acquire(blocking=False):
     continue
    try:
-    if time.monotonic()-last_access>=90:
+    with question_lock:pending=bool(question_jobs)
+    if time.monotonic()-last_access>=90 and not answer_lock.locked() and not pending:
      server.shutdown()
      return
    finally:

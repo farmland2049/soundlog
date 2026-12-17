@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from .library_tools import library
 from .store import write_json
-from . import daily_archive, personal_items, workbench_view
+from . import daily_archive, personal_items, workbench_view, reading_cards
 
 
 def _digest(value):
@@ -60,7 +60,34 @@ def publish(root, spec):
     for date, bundle in catalog.items():
         if date not in fact_days and _reviewed_day(delivery, date, bundle):
             covered_days[date] = bundle
+    # Each editorial brief belongs to one immutable reviewed daily delivery.
+    home = delivery/'product-views'
+    latest = home/'latest.json'
+    briefs = {}
+    previous = {}
+    if latest.exists():
+        key = json.loads(latest.read_text())['id']
+        if not re.fullmatch(r'product-view-[a-f0-9]{24}', key):
+            raise ValueError('成果路径无效')
+        previous = workbench_view.artifact(delivery, f'product-views/{key}/view.json')
+        briefs = {day: row for day, row in previous.get('briefs', {}).items()
+                  if catalog.get(day) == row['bundle']}
+    spec = dict(spec)
+    for day, brief in spec.pop('dayBriefs', {}).items():
+        if day not in catalog or brief.get('bundle') != catalog[day]:
+            raise ValueError('日报须对应当前日期和交付版本')
+        sections = brief.get('sections', {})
+        if not sections or set(sections) - {'work', 'life', 'personalHealth', 'healthDiscussion'}:
+            raise ValueError('日报栏目无效')
+        if any(not isinstance(value, str) or not value.strip() for value in sections.values()):
+            raise ValueError('日报正文不能为空')
+        briefs[day] = {'bundle': catalog[day], 'sections': sections}
+    cards = reading_cards.edit_cards(previous.get('readingCards', {}), spec.pop('readingCards', {}), facts, catalog)
     document = {'spec': spec, 'bindings': bindings, 'deliveryDays': covered_days}
+    if cards:
+        document['readingCards'] = cards
+    if briefs:
+        document['briefs'] = briefs
     identifier = 'product-view-' + _digest(document)[:24]
     home = delivery/'product-views'; folder = home/identifier
     folder.mkdir(parents=True, exist_ok=True)
@@ -124,8 +151,7 @@ def publish_reviewed_scenes(pipeline, missing):
     return publish(pipeline.root, {**spec, 'activities': activities})
 
 
-def _activities(pipeline, facts):
-    document = _latest_view(pipeline)
+def _activities(document, facts):
     if document is None: return []
     for fid, binding in document['bindings'].items():
         if fid not in facts:
@@ -143,6 +169,11 @@ def _activities(pipeline, facts):
         clean['time'] = start + '—' + end
         for section in ('minutes','decisions','actions','openItems'):
             clean[section] = [{k:row[k] for k in ('text','owner','due') if row.get(k)} for row in item.get(section, [])]
+        if item['kind'] == 'meeting':
+            clean['agenda'] = sorted(
+                ({'time': min(facts[fid]['recordedStart'] for fid in row['factIds'])[11:16],
+                  'text': row['text']} for row in item.get('minutes', [])),
+                key=lambda row: row['time'])
         output.append(clean)
     return output
 
@@ -173,14 +204,18 @@ def results(pipeline):
     catalog_path = pipeline.delivery/'catalog.json'
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else {'days':{}}
     facts = {f['id']:f for f in library(pipeline.delivery)} if catalog['days'] else {}
-    activities = _activities(pipeline, facts)
+    document = _latest_view(pipeline)
+    activities = _activities(document, facts)
+    briefs = document.get("briefs", {}) if document else {}
     curated = {a['date'] for a in activities}
     days = []
     archives = daily_archive.statuses(pipeline, catalog['days'])
     meeting_dates = {fact['date'] for fact in facts.values() if 'minutes' in fact.get('selectedCategories', [])}
     for date, bundle in sorted(catalog['days'].items(), reverse=True):
         review = workbench_view.artifact(pipeline.delivery, bundle+'/'+date+'/daily-review.json')
-        days.append({'date':date, 'summary':review.get('overview') or '', 'archive':archives[date],
+        brief = briefs.get(date, {})
+        sections = brief.get('sections', {}) if brief.get('bundle') == bundle else {}
+        days.append({'date':date, 'sections':sections, 'summary':review.get('overview') or '', 'archive':archives[date],
                      'reviewDocument':f'{bundle}/{date}/daily-review.md',
                      'minutes':f'{bundle}/{date}/minutes.md' if date in meeting_dates else None})
         if date in curated: continue
@@ -191,6 +226,14 @@ def results(pipeline):
             activities.append({'kind':'event', 'date':date, 'title':scene['title'], 'summary':scene['summary'],
                 'time':min(f['recordedStart'] for f in fs)[11:16]+'—'+max(f['recordedEnd'] for f in fs)[11:16],
                 'minutes':[{'text':s['text']} for s in scene.get('sections', [])], 'actions':[], 'decisions':[], 'openItems':[]})
+    # Early deliveries can contain retained facts without any authored scene cards.
+    timed_days = {activity['date'] for activity in activities}
+    for day in days:
+        if day['date'] not in timed_days:
+            day['timeline'] = [
+                {'time': fact['recordedStart'][11:16], 'title': fact['summary']}
+                for fact in sorted(facts.values(), key=lambda fact: fact['recordedStart'])
+                if fact['date'] == day['date']]
     derived = workbench_view.derived(pipeline.delivery)
     knowledge = [{k:t[k] for k in ('title','audience','concepts','methods','examples','questions','sprouts') if k in t} for t in derived['topics']]
     for topic in knowledge:
@@ -204,6 +247,7 @@ def results(pipeline):
                     for item in personal_items.view(pipeline.root)['items']]
     except (OSError, ValueError, KeyError, TypeError):
         personal = []
-    return {'days':days, 'activities':sorted(activities, key=lambda a:(a['date'],a['time']), reverse=True),
+    cards = reading_cards.for_reader((document or {}).get('readingCards', {}), catalog['days'])
+    return {'readingCards':cards,'days':days, 'activities':sorted(activities, key=lambda a:(a['date'],a['time']), reverse=True),
             'knowledge':knowledge, 'writing':writing, 'reviews':reviews, 'personal':personal,
             'followups':_followups(pipeline.delivery,facts)}

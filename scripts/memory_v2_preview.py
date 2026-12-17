@@ -15,7 +15,7 @@ from soundlog_memory.store import Store, write_json
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BM_ROOT = ROOT.parent.parent / '05-日常工具/BasicMemory/笔记'
+DEFAULT_BM_ROOT = ROOT.parent.parent / '05-日常工具/farmersmemory/笔记'
 FUNCTION_LABELS = {
     'journal': '每日记录', 'minutes': '讨论纪要',
     'actions': '待办与安排候选', 'learning': '学习与灵感笔记',
@@ -281,7 +281,7 @@ def build_preview(*, product_root, scenes_root, selection_file, legacy_root,
     dates = sorted(expected_dates)
     mapping = {
         'schemaVersion': 1,
-        'targetProject': 'basic-memory-trial',
+        'targetProject': 'farmers-memory',
         'targetLocalRoot': str(basic_memory_root),
         'targetNamespace': 'soundlog/',
         'writeMode': 'preview_only',

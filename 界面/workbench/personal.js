@@ -1,7 +1,7 @@
 'use strict';
 async function personal(){
  const d=await api('personal'),body=H('div');
- add(body,title('与我有关的事。','我的承诺、别人交办我的事，以及我表达过的想法。每项都有原文依据，历史说法与当前进度分开。'));
+ add(body,title(pages.personal,'我的承诺、别人交办我的事，以及我表达过的想法。每项都有原文依据，历史说法与当前进度分开。'));
  const names={commitment:'我的承诺',request_to_me:'别人交办我的事',expression:'我的想法与表达'},stats=H('div',null,'stats');
  for(const[k,name]of Object.entries(names))add(stats,add(H('div',null,'stat'),H('div',name,'stat-label'),H('strong',d.counts[k])));
  add(body,stats);

@@ -4,15 +4,16 @@ import argparse
 import json
 from pathlib import Path
 from soundlog_memory.pipeline import Pipeline
+from soundlog_memory.work_log import default_folder
 
 
 def resolve_work_log(path, parser):
     if path is not None:
         return path.resolve()
-    matches = list(Path.home().glob('Library/CloudStorage/坚果云-*/工作管理/工作日志'))
-    if len(matches) != 1:
+    try:
+        return default_folder()
+    except ValueError:
         parser.error('请用 --work-log 指定工作日志目录')
-    return matches[0].resolve()
 
 
 def main():

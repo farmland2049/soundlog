@@ -10,6 +10,8 @@ from .store import write_json, atomic
 
 def library(root):
     root = Path(root)
+    if not (root/'catalog.json').exists():
+        return []
     catalog = json.loads((root/'catalog.json').read_text())
     facts = {}
     for day, bundle in sorted(catalog['days'].items()):
@@ -45,16 +47,26 @@ def task_ledger(root):
     return {'mentions':len(rows),'crossDayLinks':0,'state':'mentions_only'}
 
 
+def raw_search(project_root, raw_snapshot, queries, *, day=None, limit=1000):
+    if project_root is not None:
+        from .audio_archive import search_utterance_queries
+        archive = Path(project_root)/'产出/每日录音归档'
+        index = archive/'latest.json'
+        if index.is_file() and (day is None or day in json.loads(index.read_text())['days']):
+            return search_utterance_queries(archive, queries, day=day, limit=limit)
+    if raw_snapshot is not None:
+        from .scenes import search_evidence
+        return [search_evidence(raw_snapshot, query, day=day, limit=limit) for query in queries]
+    return []
+
+
 def ask(root, home, question, queries, raw_snapshot=None, question_timezone="Asia/Shanghai",project_root=None):
     """Prepare lexical evidence for the current agent, never invent a reply."""
     if not isinstance(question,str) or not question.strip() or not queries or any(not isinstance(q,str) or not q.strip() for q in queries):
         raise ValueError('须提供问题与至少一个检索词')
     facts=library(root)
     hits=[f for f in facts if any(q.casefold() in (f['summary']+' '+f.get('reviewNotes','')+' '+' '.join(e['quote'] for e in f['evidence'])).casefold() for q in queries)]
-    raw = []
-    if raw_snapshot is not None:
-        from .scenes import search_evidence
-        raw = [search_evidence(raw_snapshot, q, limit=1000) for q in queries]
+    raw = raw_search(project_root, raw_snapshot, queries)
     if project_root is not None:
         from .voice_calibration import confirmed_roles,annotate_evidence
         roles=confirmed_roles(project_root)
@@ -131,8 +143,7 @@ def expand_question(root,home,question_id,queries,raw_snapshot=None,project_root
     if not queries or any(not isinstance(q,str) or not q.strip() for q in queries):raise ValueError('扩展检索词为空')
     terms=[q.strip() for q in queries]
     facts=[f for f in library(root) if any(all(part in (f['summary']+' '+' '.join(e['quote'] for e in f['evidence'])).casefold() for part in q.casefold().split()) for q in terms)]
-    from .scenes import search_evidence
-    raw=[search_evidence(raw_snapshot,q,limit=1000) for q in terms] if raw_snapshot is not None else []
+    raw=raw_search(project_root,raw_snapshot,terms)
     if project_root is not None:
         from .voice_calibration import confirmed_roles,annotate_evidence
         roles=confirmed_roles(project_root)
