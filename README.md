@@ -243,3 +243,10 @@ python3 scripts/soundlog_pipeline.py prepare-analysis --date YYYY-MM-DD
 - 遇到回顾或跨天延续的话题，用 `history-search --date YYYY-MM-DD --term 关键词` 检索当天之前的录音和文字来源，按[历史情境核对](scripts/pipeline-agent.md#历史情境核对)保存证据与关联判断。
 - Agent 按[同日资料核对](scripts/pipeline-agent.md#同日资料核对)归纳内容，使用既有导入、筛选、发布与派生流程。发布通过同一份交付生成 Soundlog 界面数据和 Basic Memory 的 `soundlog/daily/YYYY-MM-DD.md`。旧成果可用 `archive-delivery --date YYYY-MM-DD` 补归档。正文发生人工修改时，归档会报告冲突。
 - `scripts/soundlog_daily_record.py --date YYYY-MM-DD --evidence 证据ID` 可回查已归档的原句、原音文件及偏移；路径独立变更后需对应更新原音定位。
+
+### 环境声窗口明细
+
+- `python3 -B scripts/soundlog_windows.py` 快速统计原件、压缩件大小和历史清理记录，不解压。
+- `python3 -B scripts/soundlog_windows.py --verify` 只读校验全部现存明细，可加 `--date YYYY-MM-DD` 限定录音开始日。
+
+新版本支持原始 NDJSON 及其 gzip 副本，原件优先，压缩副本按解压后的原始内容校验。生成副本不会自动删除原件。在隔离副本中，可用 `python3 -B scripts/soundlog_windows.py --runs <副本运行历史目录> --date YYYY-MM-DD --restore` 还原缺失的原格式。已有原件只做比对。参见[第三阶段验收报告](测试/FOD三期/第三阶段验收报告.md)。

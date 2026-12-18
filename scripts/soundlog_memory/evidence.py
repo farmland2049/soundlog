@@ -77,7 +77,7 @@ def validate_doc(doc):
     return origin
 
 
-def scan_artifacts(runs, *, directories=None):
+def scan_artifacts(runs, *, directories=None, window_hashes=None):
     """Select valid transcript and acoustic snapshots independently, once per batch."""
     runs = Path(runs)
     selected, acoustic, warnings = {}, {}, []
@@ -118,7 +118,15 @@ def scan_artifacts(runs, *, directories=None):
             if sidecar:
                 if not isinstance(sidecar, str) or Path(sidecar).name != sidecar:
                     raise ValueError('声学窗口文件名必须是同目录文件')
-                if not (path.parent / sidecar).is_file():
+                from . import windows
+                raw = path.parent / sidecar
+                if raw.is_symlink() or (sidecar == windows.NAME and windows.packed(raw).is_symlink()):
+                    raise ValueError('声学明细不能是链接')
+                if not raw.is_file() and sidecar == windows.NAME and windows.packed(raw).exists():
+                    verified = windows.verify(raw)
+                    if window_hashes is not None:
+                        window_hashes[raw] = verified['sha256']
+                elif not raw.is_file():
                     record = pruned_window_record(path.parent)
                     if not record or record['file'] != sidecar:
                         warnings.append({'artifact': str(path.parent / sidecar), 'error': '原始声学窗口文件缺失'})

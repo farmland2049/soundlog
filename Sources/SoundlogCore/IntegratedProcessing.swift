@@ -115,10 +115,9 @@ public enum SoundEventSidecarValidator {
     public static func validate(summaryURL: URL, sidecarURL: URL, maxLineBytes: Int = Self.maxLineBytes) throws {
         let fields = try StreamingJSONTopLevelFields.read(summaryURL, wanted: ["windowCount"])
         guard let count = fields["windowCount"] as? Int, count >= 0 else { throw TranscriptionError.io("windowCount 缺失或无效") }
-        let handle = try FileHandle(forReadingFrom: sidecarURL); defer { try? handle.close() }
         let decoder = JSONDecoder()
         var line = Data(), lines = 0, sawByte = false, endedWithNewline = false
-        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty {
+        try WindowStream.read(sidecarURL) { chunk in
             for byte in chunk {
                 sawByte = true
                 if byte == 10 {
@@ -690,11 +689,17 @@ public enum UnifiedOutput {
         var artifacts: [String: ArtifactRecord] = [:]
         var registeredPaths = Set<String>()
         let statusPath = baseDirectory.appendingPathComponent("processing-status.json").standardizedFileURL.path
-        for (name, url) in artifactURLs.sorted(by: { $0.key < $1.key }) where FileManager.default.fileExists(atPath: url.path) {
+        for (name, url) in artifactURLs.sorted(by: { $0.key < $1.key }) where FileManager.default.fileExists(atPath: url.path) || (name == "sound-event-windows" && WindowStream.exists(url)) {
             let canonicalPath = url.standardizedFileURL.path
             guard canonicalPath != statusPath, registeredPaths.insert(canonicalPath).inserted else { continue }
             let relative = String(url.path.dropFirst(baseDirectory.path.hasSuffix("/") ? baseDirectory.path.count : baseDirectory.path.count + 1))
-            artifacts[name] = ArtifactRecord(path: relative, sha256: try ArtifactMetadata.fingerprint(url, using: hasher, cached: cachedFingerprints[url.path]) .sha256)
+            if name == "sound-event-windows" { try WindowStream.validatePaths(url) }
+            if name == "sound-event-windows", !FileManager.default.fileExists(atPath: url.path),
+               let sha = try WindowStream.read(url, consume: { _ in }) {
+                artifacts[name] = ArtifactRecord(path: relative, sha256: sha)
+            } else {
+                artifacts[name] = ArtifactRecord(path: relative, sha256: try ArtifactMetadata.fingerprint(url, using: hasher, cached: cachedFingerprints[url.path]).sha256)
+            }
         }
         return RunManifest(schemaVersion: 1, generatedAt: generatedAt, inputPath: inputPath, sourceSHA256: sourceSHA256, audioDurationSeconds: duration, durationMethod: durationMethod, durationError: durationError, performance: performance,
             coverage: try duration.map { try coverageReport(ranges: coverageRanges, duration: $0) }, modules: modules,

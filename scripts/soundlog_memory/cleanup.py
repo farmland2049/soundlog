@@ -53,6 +53,8 @@ def prune_sound_event_windows(runs_dir: Path, *, enabled: bool | None = None) ->
     if not runs_dir.is_dir() or not on:
         return {"removedCount": 0, "freedBytes": 0, "recordedCount": 0, "enabled": on}
     for ndjson in sorted(runs_dir.glob("*/*/sound-event-windows.ndjson")):
+        if ndjson.with_suffix('.ndjson.gz').exists():
+            continue  # Retention of verified pairs is managed separately.
         if ndjson.is_symlink() or not ndjson.is_file():
             continue
         if not (ndjson.parent / "sound-events.json").is_file():
@@ -106,7 +108,7 @@ def reconcile_pruned_window_records(archive_dir: Path) -> dict:
             sha = item.get("sha256")
             if not origin.name or not isinstance(sha, str) or len(sha) != 64:
                 continue
-            if origin.is_file() or not origin.parent.is_dir():
+            if origin.is_file() or origin.with_name(origin.name + '.gz').exists() or not origin.parent.is_dir():
                 continue
             marker = origin.parent / PRUNED_WINDOW_MARKER
             if marker.exists():

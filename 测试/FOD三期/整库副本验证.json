@@ -1,0 +1,16 @@
+{
+  "audioFiles": 214,
+  "benchmark": "single run per format, same temporary tree, local disk",
+  "changedNoteDates": 0,
+  "completedAt": "2026-12-18T13:03:31.451069+00:00",
+  "compressedFiles": 102,
+  "compressionWithVerificationSeconds": 51.85,
+  "dailyFilesIdentical": true,
+  "days": 37,
+  "firstPublishSeconds": 47.15,
+  "originalHashesMatched": true,
+  "repeatGzipSeconds": 51.68,
+  "repeatRawSeconds": 43.94,
+  "resultsIdentical": true,
+  "searchQueries": 37
+}

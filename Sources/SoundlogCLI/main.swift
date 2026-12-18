@@ -85,6 +85,8 @@ import SoundlogCore
                             logError("处理 \(file.lastPathComponent) 失败: \(reason)")
                             continue
                         }
+                        let soundWindowsArtifact = output.appendingPathComponent("sound-event-windows.ndjson")
+                        try WindowStream.validatePaths(soundWindowsArtifact)
                         let statusURL = output.appendingPathComponent("processing-status.json")
                         var status = (try? JSONDecoder().decode(IntegratedProcessingStatus.self, from: Data(contentsOf: statusURL)))
                             .flatMap { $0.sourceSHA256 == hash ? $0 : nil }
@@ -124,7 +126,6 @@ import SoundlogCore
                         let soundEngineName = isMock ? "apple-sound-analysis-mock" : "apple-sound-analysis-version1"
                         let soundFingerprint = ResumeFingerprint(sourceSHA256: hash, engine: soundEngineName, parameters: ["confidenceThreshold": String(diarizationParameters.confidenceThreshold), "minimumEventDurationSeconds": String(diarizationParameters.minimumEventDurationSeconds), "mergeGapSeconds": String(diarizationParameters.mergeGapSeconds)])
                         let soundArtifact = output.appendingPathComponent("sound-events.json")
-                        let soundWindowsArtifact = output.appendingPathComponent("sound-event-windows.ndjson")
                         let soundCompleted: Bool
                         if isMock {
                             let mockEngine = MockSoundEventEngine()
@@ -289,7 +290,7 @@ import SoundlogCore
                             let url = output.appendingPathComponent(name)
                             if FileManager.default.fileExists(atPath: url.path) { artifactURLs[name] = url }
                         }
-                        if FileManager.default.fileExists(atPath: soundWindowsArtifact.path) { artifactURLs["sound-event-windows"] = soundWindowsArtifact }
+                        if WindowStream.exists(soundWindowsArtifact) { artifactURLs["sound-event-windows"] = soundWindowsArtifact }
                         let transcriptionStatusURL = output.appendingPathComponent("status.json")
                         if FileManager.default.fileExists(atPath: transcriptionStatusURL.path) {
                             artifactURLs["status.json"] = transcriptionStatusURL
@@ -342,7 +343,7 @@ import SoundlogCore
                         let soundWindowsURL = output.appendingPathComponent("sound-event-windows.ndjson")
                         if let data = try? Data(contentsOf: soundSummaryURL),
                            let summary = try? JSONDecoder().decode(SoundEventsDocument.self, from: data), summary.windowCount > 0,
-                           FileManager.default.fileExists(atPath: soundWindowsURL.path) {
+                           WindowStream.exists(soundWindowsURL) {
                             let n = min(3, summary.windowCount), middleStart = max(0, (summary.windowCount - n) / 2)
                             let indices = Set(Array(0..<n) + Array(middleStart..<(middleStart + n)) + Array((summary.windowCount - n)..<summary.windowCount))
                             if let windows = try? SoundEventWindowReader.windows(at: indices, from: soundWindowsURL) {
@@ -355,6 +356,11 @@ import SoundlogCore
                         }
                         do {
                             for url in artifactURLs.values where url.lastPathComponent != "processing-status.json" {
+                                if url == soundWindowsArtifact && !FileManager.default.fileExists(atPath: url.path) {
+                                    // Only the logical NDJSON hash belongs in the manifest. No raw inode remains to cache.
+                                    status.artifactFingerprints.removeValue(forKey: url.path)
+                                    continue
+                                }
                                 status.artifactFingerprints[url.path] = try ArtifactMetadata.fingerprint(url, cached: status.artifactFingerprints[url.path])
                             }
                             try AtomicFile.write(try encoder.encode(status), to: statusURL)

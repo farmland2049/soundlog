@@ -1,0 +1,36 @@
+{
+  "categories": {
+    "differentBody": {
+      "bytes": 1849668,
+      "count": 16
+    },
+    "differentJSON": {
+      "bytes": 0,
+      "count": 0
+    },
+    "equivalentJSON": {
+      "bytes": 0,
+      "count": 0
+    },
+    "exactJSON": {
+      "bytes": 582185124,
+      "count": 37
+    },
+    "indexMarkdown": {
+      "bytes": 0,
+      "count": 0
+    },
+    "metadataOnly": {
+      "bytes": 3696,
+      "count": 21
+    },
+    "other": {
+      "bytes": 0,
+      "count": 0
+    }
+  },
+  "completedAt": "2026-12-18T12:56:33.968213+00:00",
+  "days": 37,
+  "missing": 0,
+  "removedBytes": 0
+}

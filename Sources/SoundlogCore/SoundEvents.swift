@@ -145,14 +145,18 @@ public enum SoundEventWindowReader {
     /// Reads only requested NDJSON lines, buffering at most one line and one 64 KiB chunk.
     public static func windows(at requested: Set<Int>, from url: URL) throws -> [Int: SoundClassificationWindow] {
         guard !requested.isEmpty, requested.allSatisfy({ $0 >= 0 }) else { return [:] }
-        let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
         var index = 0, line = Data(), result: [Int: SoundClassificationWindow] = [:]
-        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty {
+        try WindowStream.read(url) { chunk in
             for byte in chunk {
                 if byte == 10 {
                     if requested.contains(index) { result[index] = try JSONDecoder().decode(SoundClassificationWindow.self, from: line) }
                     index += 1; line.removeAll(keepingCapacity: true)
-                } else { line.append(byte) }
+                } else {
+                    guard line.count < SoundEventSidecarValidator.maxLineBytes else {
+                        throw TranscriptionError.io("声学明细单行过长")
+                    }
+                    line.append(byte)
+                }
             }
         }
         if !line.isEmpty, requested.contains(index) { result[index] = try JSONDecoder().decode(SoundClassificationWindow.self, from: line) }

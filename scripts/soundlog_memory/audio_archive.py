@@ -58,8 +58,13 @@ def search_utterance_queries(output, queries, *, day=None, limit=100):
 def artifact_digest(directory, name):
     """Hash an artifact, or reuse the hash recorded before a window sidecar was pruned."""
     path = directory / name
+    if path.is_symlink():
+        raise ValueError('归档工件不能是链接')
     if path.is_file():
         return digest_bytes(path)
+    from . import windows
+    if name == windows.NAME and windows.packed(path).exists():
+        return windows.verify(path)['sha256']
     record = pruned_window_record(directory)
     if record and record['file'] == name:
         return record['sha256']
@@ -77,7 +82,8 @@ def publish(runs, originals, output):
             continue
         directories.append(path.parent)
 
-    catalog = scan_artifacts(runs, directories=directories)
+    window_hashes = {}
+    catalog = scan_artifacts(runs, directories=directories, window_hashes=window_hashes)
     transcripts, _, warnings = catalog
     if warnings or len(transcripts) != len(directories):
         raise ValueError('录音归档源有损坏、缺失或重复的转写，无法更新每日索引')
@@ -99,7 +105,7 @@ def publish(runs, originals, output):
             raise ValueError('转写和运行清单的音频文件名不一致')
         source = {
             'sourceSHA256': sha, 'audio': str(origin), 'start': start.isoformat(), 'end': end.isoformat(),
-            'artifacts': {name: {'path': str(path.parent / name), 'sha256': artifact_digest(path.parent, name)}
+            'artifacts': {name: {'path': str(path.parent / name), 'sha256': window_hashes.get(path.parent / name) or artifact_digest(path.parent, name)}
                           for name in files},
         }
         day = start.replace(hour=0, minute=0, second=0, microsecond=0)
