@@ -123,7 +123,7 @@ python3 scripts/search_recordings.py 轮胎 --date 2026-11-07
 
 `swift run SoundlogCLI sound-events --input <文件或目录> --output-dir <输出根目录> [--run-dir <已有运行目录>] [--param confidenceThreshold=0.3] [--param minimumEventDurationSeconds=0.5] [--param mergeGapSeconds=0.5]`对每个文件生成 `sound-events.json` 与 `sound-event-windows.ndjson`。摘要保存合并事件、元数据和候选 sidecar 引用；NDJSON 每行保存一个窗口的原始候选，事件索引可用 `SoundEventWindowReader` 回查。阈值范围为 0–1；最短事件时长和合并间隔须为非负秒数，非法参数会报错。真实录音效果与人工误报/漏报抽查仍待验证。
 
-需要一次运行三类分析时，使用 `swift run SoundlogCLI process --input <文件或目录> --output-dir <本机产出目录> [--param locale=zh-CN] [--param confidenceThreshold=0.3] [--param minimumEventDurationSeconds=0.5] [--param mergeGapSeconds=0.5] [--param identityLibrary=<身份库路径>] [--param identityThreshold=0.8]`。每个录音在同一结果目录内生成 `raw.json`、`transcript.md`（有文字时）、`sound-events.json`、`sound-event-windows.ndjson`、`speaker-timeline.json`、`speaker-aligned-transcript.json/.md`、转写`status.json`及汇总运行状态的`processing-status.json`；若传入 `--param identityLibrary`，还会进一步提取匿名说话人声纹特征并比对只读身份库，在对应目录写出 `speaker-identities.json`。三条识别管线独立执行并分别记录状态；逐字稿与说话人关联按区间时间重叠生成候选，不拆分原转写片段。重复指定同一`--run-dir`时，各模块按源/引擎/参数指纹及产物校验续跑；旧版内嵌窗口产物缺少 sidecar 时会重跑一次；processing-status 缓存产物字节数、纳秒 mtime 和 SHA-256，状态文件自身不进入清单哈希。模块状态另记录执行前后 RSS 与进程峰值。
+需要一次运行三类分析时，使用 `swift run SoundlogCLI process --input <文件或目录> --output-dir <本机产出目录> [--param locale=zh-CN] [--param confidenceThreshold=0.3] [--param minimumEventDurationSeconds=0.5] [--param mergeGapSeconds=0.5] [--param identityLibrary=<身份库路径>] [--param identityThreshold=0.8]`。每个录音在同一结果目录内生成 `raw.json`、`sound-events.json`、`sound-event-windows.ndjson`、`speaker-timeline.json`、`speaker-aligned-transcript.json/.md`、转写`status.json`及汇总运行状态的`processing-status.json`；若传入 `--param identityLibrary`，还会进一步提取匿名说话人声纹特征并比对只读身份库，在对应目录写出 `speaker-identities.json`。三条识别管线独立执行并分别记录状态；逐字稿与说话人关联按区间时间重叠生成候选，不拆分原转写片段。重复指定同一`--run-dir`时，各模块按源/引擎/参数指纹及产物校验续跑；旧版内嵌窗口产物缺少 sidecar 时会重跑一次；processing-status 缓存产物字节数、纳秒 mtime 和 SHA-256，状态文件自身不进入清单哈希。模块状态另记录执行前后 RSS 与进程峰值。
 
 若未提供 `--param identityLibrary`，`speakerIdentities` 模块将被跳过并在 `processing-status.json` 中记为 `skipped`。传入身份库时：
 - 只读加载身份库文件，若文件不存在则视为空库；流程绝不自动登记、采集或写入任何新身份或真实声纹。
@@ -137,7 +137,7 @@ python3 scripts/search_recordings.py 轮胎 --date 2026-11-07
 
 Mac 一键合成验证：`bash scripts/mac-verify.sh`。脚本依次运行 `swift build`、`swift test`，生成 1 秒静音 WAV 并调用 `process`，把版本、测试数及各模块状态写到 `/tmp/soundlog-mac-verify.md`；可用 `SOUNDLOG_VERIFY_REPORT=/path/to/report.md` 指定位置。Linux 也可执行，报告按实际结果记录模块状态和退出码。脚本不使用真实录音、不下载模型；Mac 若已安装说话人模型，合成流程会从本机缓存加载它；缺少模型时，状态会记录失败原因。
 
-`process` 会额外生成 `transcript-with-speaker-candidates.md/.txt` 和 `run-manifest.json`。稿件中的说话人标签是匿名时间重叠候选，不代表身份确认；无候选显示“未匹配”。清单记录源哈希、模块状态/指纹、产物哈希、覆盖缺口和首中尾抽样；其中“覆盖”仅指转写覆盖。当前从 WAV、MP3、M4A 容器读取时长：WAV读取data chunk，MP3优先使用Xing/Info或VBRI帧数并按整数样本数扫描回退，M4A读取mvhd/mdhd。损坏或不支持的输入会在清单中保留失败原因并将时长及覆盖报告置空。MP3帧扫描按采样率累计整数样本数，避免长文件的浮点累加漂移。
+综合分析的单段阅读稿统一为 `speaker-aligned-transcript.md`，按天归档保存在 `产出/每日录音归档/`。独立转写命令仍提供 `transcript.md`。综合分析另外生成 `run-manifest.json`。稿件中的说话人标签是匿名时间重叠候选，不代表身份确认；无候选显示“未匹配”。清单记录源哈希、模块状态/指纹、产物哈希、覆盖缺口和首中尾抽样；其中“覆盖”仅指转写覆盖。当前从 WAV、MP3、M4A 容器读取时长：WAV读取data chunk，MP3优先使用Xing/Info或VBRI帧数并按整数样本数扫描回退，M4A读取mvhd/mdhd。损坏或不支持的输入会在清单中保留失败原因并将时长及覆盖报告置空。MP3帧扫描按采样率累计整数样本数，避免长文件的浮点累加漂移。
 
 每次 `process` 批量运行结束均在运行目录下生成 `<运行目录>/记录/整理验收.json`，汇总运行时间、输入路径、是否 mock、文件总数、成功数、失败数、每个文件状态及失败原因。整批有文件失败时 CLI 返回非零退出码，但验收记录与已完成产物照样写出。
 

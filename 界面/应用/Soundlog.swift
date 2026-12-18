@@ -113,21 +113,129 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
         return isDebug ? serviceURL.appendingPathComponent("debug", isDirectory: true).path : serviceURL.path
     }
 
+    private func launchSplashHTML() -> String {
+        if isDebug {
+            return "<html><body style='margin:0;height:100vh;display:grid;place-items:center;background:#1a2733;color:#b2dcd0;font:16px -apple-system'>正在打开调试后台…</body></html>"
+        }
+        return """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head><meta charset="utf-8"><style>
+        *{box-sizing:border-box;margin:0;padding:0}
+        html,body{height:100%;background:#1b233a;color:#f5efe4;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;overflow:hidden}
+        body{display:grid;place-items:center;background:radial-gradient(circle at 50% 38%,#273356 0%,#1b233a 58%,#141b2d 100%)}
+        .splash{display:flex;flex-direction:column;align-items:center;gap:18px;animation:fadeIn .55s ease both}
+        svg{width:136px;height:136px;border-radius:30px;box-shadow:0 22px 54px rgba(8,12,24,.5),0 0 0 1px rgba(241,199,101,.22)}
+        .star{transform-box:fill-box;transform-origin:center;animation:twinkle 2.8s ease-in-out infinite}
+        .star.d2{animation-delay:.7s}.star.d3{animation-delay:1.4s}
+        .sprout{transform-box:fill-box;transform-origin:50% 100%;animation:sway 3.2s ease-in-out infinite}
+        h1{font-family:"Songti SC","STSong",Georgia,serif;font-size:24px;font-weight:600;letter-spacing:.04em;color:#f8f2e6}
+        p{font-size:13px;letter-spacing:.14em;color:rgba(241,199,101,.78)}
+        @keyframes twinkle{0%,100%{opacity:.65;transform:scale(.9)}50%{opacity:1;transform:scale(1.12)}}
+        @keyframes sway{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2.5deg)}}
+        @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+        </style></head>
+        <body><div class="splash">
+          <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect width="256" height="256" rx="54" fill="#1b233a"/>
+            <path d="M58 76 L84 54 M58 76 L103 72 L155 57 L191 64 L206 98 L196 116 L165 125 L132 120 M191 64 L151 93 L165 125" stroke="#d8ad56" stroke-width="1.6" stroke-linecap="round" fill="none" opacity=".72"/>
+            <path class="star" d="M58 64 L61 73 L70 76 L61 79 L58 88 L55 79 L46 76 L55 73 Z" fill="#f2c96b"/>
+            <path class="star d2" d="M191 50 L195 60 L205 64 L195 68 L191 78 L187 68 L177 64 L187 60 Z" fill="#f2c96b"/>
+            <path class="star d3" d="M165 113 L168 121 L176 125 L168 129 L165 137 L162 129 L154 125 L162 121 Z" fill="#f2c96b"/>
+            <path d="M0 176 Q74 164 136 188 L136 256 L0 256 Z" fill="#b06144"/>
+            <path d="M90 186 Q172 152 256 164 L256 256 L90 256 Z" fill="#7d4635"/>
+            <path d="M0 206 L256 206 L256 256 L0 256 Z" fill="#4c2d22"/>
+            <g class="sprout">
+              <path d="M166 208 C166 194 166 188 166 182" stroke="#f2c96b" stroke-width="4" stroke-linecap="round"/>
+              <path d="M166 196 C152 192 146 182 147 174 C157 175 164 182 166 192 Z" fill="#f2c96b"/>
+              <path d="M166 192 C178 186 187 177 186 168 C175 170 168 178 166 188 Z" fill="#f2c96b"/>
+            </g>
+            <path class="star d2" d="M166 149 L169 157 L177 160 L169 163 L166 171 L163 163 L155 160 L163 157 Z" fill="#f8d884"/>
+          </svg>
+          <h1>Farm One Day</h1>
+          <p>锄禾一日 · 正在打开每日简报…</p>
+        </div></body></html>
+        """
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let icon = Bundle.main.url(forResource: "icon", withExtension: "png").flatMap(NSImage.init(contentsOf:))
         NSApp.applicationIconImage = icon ?? iconImage()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 850), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = appName; window.center(); window.isReleasedWhenClosed = false
+        window.backgroundColor = isDebug
+            ? NSColor(calibratedRed: 0.10, green: 0.15, blue: 0.20, alpha: 1)
+            : NSColor(calibratedRed: 0.106, green: 0.137, blue: 0.227, alpha: 1)
         window.delegate = self
         window.minSize = NSSize(width: 720, height: 540)
         web = WKWebView(frame: window.contentView!.bounds)
+        web.setValue(false, forKey: "drawsBackground")
         web.autoresizingMask = [.width, .height]; web.navigationDelegate = self; web.uiDelegate = self
         window.contentView!.addSubview(web)
-        web.loadHTMLString("<html><body style='background:#f7f8f5;color:#45624c;font:18px -apple-system;padding:80px'>正在打开记录…</body></html>", baseURL: nil)
+        web.loadHTMLString(launchSplashHTML(), baseURL: nil)
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         loadWorkbench()
-        let menu = NSMenu(); let app = NSMenuItem(); menu.addItem(app)
-        let submenu = NSMenu(); submenu.addItem(withTitle: "退出 \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); app.submenu = submenu; NSApp.mainMenu = menu
+        buildMainMenu()
+    }
+
+    private func buildMainMenu() {
+        let menu = NSMenu()
+
+        let appItem = NSMenuItem()
+        menu.addItem(appItem)
+        let appSubmenu = NSMenu()
+        if !isDebug {
+            let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings(_:)), keyEquivalent: ",")
+            settingsItem.target = self
+            appSubmenu.addItem(settingsItem)
+            appSubmenu.addItem(.separator())
+        }
+        appSubmenu.addItem(withTitle: "退出 \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appSubmenu
+
+        let editItem = NSMenuItem()
+        menu.addItem(editItem)
+        let editSubmenu = NSMenu(title: "编辑")
+        editSubmenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        editSubmenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        editSubmenu.addItem(.separator())
+        editSubmenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editSubmenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editSubmenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editSubmenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editSubmenu
+
+        let viewItem = NSMenuItem()
+        menu.addItem(viewItem)
+        let viewSubmenu = NSMenu(title: "视图")
+        let refreshItem = NSMenuItem(title: "刷新", action: #selector(refreshWorkbench(_:)), keyEquivalent: "r")
+        refreshItem.target = self
+        viewSubmenu.addItem(refreshItem)
+        if !isDebug {
+            let sidebarItem = NSMenuItem(title: "切换左侧导航栏", action: #selector(toggleSidebar(_:)), keyEquivalent: "\\")
+            sidebarItem.target = self
+            viewSubmenu.addItem(sidebarItem)
+        }
+        viewItem.submenu = viewSubmenu
+
+        NSApp.mainMenu = menu
+    }
+
+    @objc func openSettings(_ sender: Any?) {
+        guard !isDebug else { return }
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("window.fod?.settings?.('soundlog')", completionHandler: nil)
+    }
+
+    @objc func refreshWorkbench(_ sender: Any?) {
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("window.fod?.refresh ? window.fod.refresh() : location.reload()", completionHandler: nil)
+    }
+
+    @objc func toggleSidebar(_ sender: Any?) {
+        guard !isDebug else { return }
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("window.fod?.toggleSidebar?.()", completionHandler: nil)
     }
 
     func loadWorkbench() {

@@ -3,7 +3,8 @@ import math
 from datetime import timedelta
 from pathlib import Path
 
-from .evidence import build_evidence, day_bounds, digest, overlaps, read_json, scan_artifacts
+from .evidence import (build_evidence, day_bounds, digest, overlaps, pruned_window_record,
+                       read_json, scan_artifacts)
 from .scenes import digest_bytes
 from .store import normalize, write_json
 
@@ -54,6 +55,17 @@ def search_utterance_queries(output, queries, *, day=None, limit=100):
     return output_rows
 
 
+def artifact_digest(directory, name):
+    """Hash an artifact, or reuse the hash recorded before a window sidecar was pruned."""
+    path = directory / name
+    if path.is_file():
+        return digest_bytes(path)
+    record = pruned_window_record(directory)
+    if record and record['file'] == name:
+        return record['sha256']
+    raise FileNotFoundError('归档工件缺失：' + name)
+
+
 def publish(runs, originals, output):
     directories, by_day = [], {}
     for path in sorted(runs.rglob('run-manifest.json')):
@@ -87,7 +99,7 @@ def publish(runs, originals, output):
             raise ValueError('转写和运行清单的音频文件名不一致')
         source = {
             'sourceSHA256': sha, 'audio': str(origin), 'start': start.isoformat(), 'end': end.isoformat(),
-            'artifacts': {name: {'path': str(path.parent / name), 'sha256': digest_bytes(path.parent / name)}
+            'artifacts': {name: {'path': str(path.parent / name), 'sha256': artifact_digest(path.parent, name)}
                           for name in files},
         }
         day = start.replace(hour=0, minute=0, second=0, microsecond=0)

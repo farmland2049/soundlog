@@ -1,8 +1,212 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Farm One Day</title><link rel="stylesheet" href="assets/product.css"><link rel="stylesheet" href="assets/fod.css"><script src="assets/fod.js" defer></script><script src="assets/product.js" defer></script></head>
-<body><aside><a class="brand fod-brand" href="#all"><span class="fod-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Farm One Day</span></a><nav aria-label="工作台导航"><section class="nav-group fod-primary"><button data-view="all">每日简报</button><button data-view="worklog"><span aria-hidden="true" class="fod-worklog-icon"></span>工作日志</button></section><section class="nav-group"><h2>日记</h2><button data-view="timeline">一日时间轴</button><button data-view="health">健康记录</button><button data-view="quote">念念不忘</button></section><section class="nav-group"><h2>行动</h2><button data-view="meeting">会议纪要</button><button data-view="conversation">交谈记录</button><button data-view="event">生活与事件</button><button data-view="actions">待办与跟进</button><button data-view="choice">抉择</button><button data-view="wish">愿望</button></section><section class="nav-group"><h2>积累</h2><button data-view="knowledge">学习与知识</button><button data-view="writing">创作素材</button><button data-view="reviews">跨天复盘</button><button data-view="lookup">搜索与问答</button></section></nav></aside><div class="workspace"><header class="fod-header"><div class="header-actions"><button id="open-settings" class="fod-settings-button"><span aria-hidden="true">⚙</span> 设置</button><button id="refresh" aria-label="刷新成果">↻ 刷新</button></div></header><main><section id="fod-reading"><p id="fod-legacy-history" hidden><a class="fod-secondary" href="debug/#history" target="_blank" rel="noopener">在 Soundlog 调试后台查看文件处理历史 ↗</a></p><div class="intro"><h1 id="title">每日记录</h1><p id="description">会议、交谈和生活里值得留下的事。</p></div><div id="filters"><label>日期 <select id="date"><option value="">全部日期</option></select></label><button type="button" class="fod-secondary" id="fod-day-link">查看工作日志</button><input id="search" type="search" aria-label="搜索成果" placeholder="搜索主题或内容"></div><fieldset id="reading-format" hidden><legend>纪要版式</legend><label><input type="radio" name="layout" value="report" checked>经典报告</label><label><input type="radio" name="layout" value="time">时间回顾</label><label><input type="radio" name="layout" value="notes">精读笔记</label></fieldset><section id="content" aria-live="polite">正在打开记录…</section></section>
-<section id="fod-worklog" hidden aria-labelledby="fod-worklog-title">
- <div class="fod-worklog-heading"><div><h1 id="fod-worklog-title">工作日志</h1>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Farm One Day · 锄禾一日</title><link rel="stylesheet" href="assets/product.css"><link rel="stylesheet" href="assets/fod.css"><script src="assets/fod.js" defer></script><script src="assets/product.js" defer></script></head>
+<body class="fod-on-daily fod-hero-visible"><aside><a class="brand fod-brand" href="#top" id="fod-brand-top"><span class="fod-mark" aria-hidden="true"><svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="fod-mark-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#5ca7de"/><stop offset="100%" stop-color="#b9e0f8"/></linearGradient></defs><rect width="36" height="36" rx="9" fill="url(#fod-mark-sky)"/><path d="M8 11 L14 9 L23 10.5 L27 15 L23 19 L18 15 Z" stroke="#fff7dc" stroke-width="0.9" stroke-dasharray="1.8 1.2" fill="none" opacity="0.85"/><path d="M23 7 L24.1 9.6 L26.7 10.7 L24.1 11.8 L23 14.4 L21.9 11.8 L19.3 10.7 L21.9 9.6 Z" fill="#fff8dc"/><path d="M0 26 Q11 23 21 27 Q29 24 36 25 L36 36 L0 36 Z" fill="#c47855"/><path d="M0 29.5 L36 29.5 L36 36 L0 36 Z" fill="#7c4732"/><path d="M22.5 30 L22.5 23.5" stroke="#fce29a" stroke-width="1.6" stroke-linecap="round"/><path d="M22.5 26.8 C19.5 25.8 18.2 23.8 18.5 22 C20.7 22.3 22 24 22.5 26.2 Z" fill="#fce29a"/><path d="M22.5 26 C25.2 24.8 26.8 23 26.6 21 C24.3 21.4 23 23.2 22.5 25.4 Z" fill="#fce29a"/></svg></span><span class="fod-brand-copy"><strong>Farm One Day</strong><small>锄禾一日</small></span></a><nav aria-label="工作台导航"><section class="nav-group fod-primary"><button data-view="all">每日简报</button><button data-view="worklog"><span aria-hidden="true" class="fod-worklog-icon"></span>工作日志</button></section><section class="nav-group"><h2>日记</h2><button data-view="timeline">一日时间轴</button><button data-view="health">健康记录</button><button data-view="quote">念念不忘</button></section><section class="nav-group"><h2>行动</h2><button data-view="meeting">会议纪要</button><button data-view="conversation">交谈记录</button><button data-view="event">生活与事件</button><button data-view="actions">待办与跟进</button><button data-view="choice">抉择</button><button data-view="wish">愿望</button></section><section class="nav-group"><h2>积累</h2><button data-view="knowledge">学习与知识</button><button data-view="writing">创作素材</button><button data-view="reviews">跨天复盘</button><button data-view="lookup">搜索与问答</button></section></nav></aside><div class="workspace"><header class="fod-header"><button type="button" id="fod-sidebar-toggle" class="fod-sidebar-toggle" aria-label="隐藏左侧导航栏" aria-expanded="true" title="隐藏左侧导航栏 (⌘\)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><line x1="7.5" y1="3.5" x2="7.5" y2="16.5" stroke="currentColor" stroke-width="1.5"/></svg></button><div id="filters" class="fod-header-filters"><label>日期 <select id="date"><option value="">全部日期</option></select></label><input id="search" type="search" aria-label="搜索成果" placeholder="搜索主题或内容"></div><div class="header-actions"><button type="button" id="fod-publish-pill" class="fod-publish-pill" data-health="idle" aria-expanded="false" aria-controls="fod-publish-monitor" title="查看 Soundlog 内容发布实时监控"><span class="fod-pill-dot" aria-hidden="true"></span><span id="fod-publish-pill-text">发布监控</span></button><button type="button" id="fod-mm-pill" class="fod-publish-pill" data-health="idle" aria-expanded="false" aria-controls="fod-publish-monitor" title="查看会议纪要梳理实时监控"><span class="fod-pill-dot" aria-hidden="true"></span><span id="fod-mm-pill-text">纪要监控</span></button><button id="open-settings" class="fod-settings-button"><span aria-hidden="true">⚙</span> 设置</button><button id="refresh" aria-label="刷新成果">↻ 刷新</button></div></header><main><section id="fod-hero" class="fod-hero" aria-label="Farm One Day 开场全景画面">
+ <svg class="fod-hero-canvas" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMax slice" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="晴空下以人为本的耕耘土地与天际未知星辰全景">
+  <defs>
+   <linearGradient id="fod-sky-grad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#6db2e4"/>
+    <stop offset="32%" stop-color="#98ccf0"/>
+    <stop offset="62%" stop-color="#c9e6fa"/>
+    <stop offset="84%" stop-color="#e7f3fc"/>
+    <stop offset="100%" stop-color="#f2f7fc"/>
+   </linearGradient>
+   <radialGradient id="fod-sky-sun" cx="76%" cy="22%" r="44%">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+    <stop offset="42%" stop-color="#e5f4ff" stop-opacity="0.32"/>
+    <stop offset="100%" stop-color="#98ccf0" stop-opacity="0"/>
+   </radialGradient>
+   <radialGradient id="fod-sky-mist" cx="28%" cy="48%" r="48%">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.52"/>
+    <stop offset="60%" stop-color="#d6ecfc" stop-opacity="0.18"/>
+    <stop offset="100%" stop-color="#c9e6fa" stop-opacity="0"/>
+   </radialGradient>
+   <radialGradient id="fod-star-halo" cx="50%" cy="50%" r="50%">
+    <stop offset="0%" stop-color="#fffdf2" stop-opacity="0.92"/>
+    <stop offset="45%" stop-color="#ffe8a3" stop-opacity="0.34"/>
+    <stop offset="100%" stop-color="#ffe8a3" stop-opacity="0"/>
+   </radialGradient>
+   <radialGradient id="fod-sprout-halo" cx="50%" cy="50%" r="50%">
+    <stop offset="0%" stop-color="#ffe9a6" stop-opacity="0.72"/>
+    <stop offset="55%" stop-color="#f5c969" stop-opacity="0.22"/>
+    <stop offset="100%" stop-color="#f5c969" stop-opacity="0"/>
+   </radialGradient>
+   <linearGradient id="fod-far-ridge" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#9ec3de" stop-opacity="0.55"/>
+    <stop offset="100%" stop-color="#c8deee" stop-opacity="0.22"/>
+   </linearGradient>
+   <linearGradient id="fod-hill-left" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#d4906a"/>
+    <stop offset="100%" stop-color="#b56c4b"/>
+   </linearGradient>
+   <linearGradient id="fod-hill-right" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#c57d59"/>
+    <stop offset="100%" stop-color="#9c593c"/>
+   </linearGradient>
+   <linearGradient id="fod-terrace-main" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#a86243"/>
+    <stop offset="55%" stop-color="#894c34"/>
+    <stop offset="100%" stop-color="#6b3b28"/>
+   </linearGradient>
+   <linearGradient id="fod-bottom-fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#f2f7fc" stop-opacity="0"/>
+    <stop offset="55%" stop-color="#f2f7fc" stop-opacity="0.72"/>
+    <stop offset="100%" stop-color="#f2f7fc" stop-opacity="1"/>
+   </linearGradient>
+  </defs>
+
+  <!-- Expansive translucent sky backdrop -->
+  <rect width="1440" height="820" fill="url(#fod-sky-grad)"/>
+  <rect width="1440" height="820" fill="url(#fod-sky-sun)"/>
+  <rect width="1440" height="820" fill="url(#fod-sky-mist)"/>
+
+  <!-- Translucent atmospheric cloud ribbons for airy depth -->
+  <g class="fod-sky-clouds" opacity="0.52">
+   <path d="M-40 230 Q180 182 410 214 T890 198 T1480 232 L1480 310 Q1160 278 860 302 T320 292 T-40 318 Z" fill="#ffffff" fill-opacity="0.28"/>
+   <path d="M-60 356 Q260 318 560 344 T1140 330 T1500 364 L1500 446 Q1160 416 820 434 T280 428 T-60 450 Z" fill="#ffffff" fill-opacity="0.34"/>
+   <ellipse cx="1110" cy="170" rx="220" ry="52" fill="#ffffff" fill-opacity="0.26"/>
+   <ellipse cx="290" cy="150" rx="190" ry="44" fill="#ffffff" fill-opacity="0.22"/>
+  </g>
+
+  <!-- Unknown Knowledge Constellations suspended in the open sky -->
+  <g class="fod-svg-constellation">
+   <!-- Primary right-sky constellation -->
+   <path class="fod-constellation-line l1" d="M760 144 L868 106 L994 148 L1112 96 L1236 154 L1328 118" fill="none" stroke="#ffffff" stroke-opacity="0.72" stroke-width="1.8" stroke-linecap="round"/>
+   <path class="fod-constellation-line l2" d="M994 148 L938 232 L1056 286 L1164 226 L1112 96 M1056 286 L1220 276 L1236 154" fill="none" stroke="#fff5cf" stroke-opacity="0.68" stroke-width="1.6" stroke-linecap="round"/>
+   <!-- Secondary left-sky distant constellation -->
+   <path class="fod-constellation-line l1" d="M116 146 L214 114 L302 158 L398 118" fill="none" stroke="#ffffff" stroke-opacity="0.48" stroke-width="1.4" stroke-linecap="round"/>
+   <!-- Soft glowing halos behind key knowledge stars -->
+   <circle cx="868" cy="106" r="24" fill="url(#fod-star-halo)"/>
+   <circle cx="1112" cy="96" r="30" fill="url(#fod-star-halo)"/>
+   <circle cx="1056" cy="286" r="26" fill="url(#fod-star-halo)"/>
+   <circle cx="938" cy="232" r="20" fill="url(#fod-star-halo)"/>
+   <circle cx="214" cy="114" r="18" fill="url(#fod-star-halo)"/>
+   <!-- Minor orbital nodes -->
+   <circle class="fod-star-dot d1" cx="760" cy="144" r="4" fill="#fffdf2"/>
+   <circle class="fod-star-dot d2" cx="994" cy="148" r="4.5" fill="#fff6d4"/>
+   <circle class="fod-star-dot d3" cx="1236" cy="154" r="4.2" fill="#fffdf2"/>
+   <circle class="fod-star-dot d4" cx="1164" cy="226" r="4.2" fill="#ffe699"/>
+   <circle class="fod-star-dot d2" cx="1220" cy="276" r="3.6" fill="#fffdf2"/>
+   <circle class="fod-star-dot d3" cx="1328" cy="118" r="3.8" fill="#fff6d4"/>
+   <circle class="fod-star-dot d1" cx="116" cy="146" r="3.4" fill="#ffffff"/>
+   <circle class="fod-star-dot d4" cx="302" cy="158" r="3.6" fill="#fff6d4"/>
+   <circle class="fod-star-dot d2" cx="398" cy="118" r="3.2" fill="#ffffff"/>
+   <!-- Luminous 4-point knowledge stars -->
+   <path class="fod-star s1" d="M868 88 L872.5 101.5 L886 106 L872.5 110.5 L868 124 L863.5 110.5 L850 106 L863.5 101.5 Z" fill="#fffdf2"/>
+   <path class="fod-star s3" d="M1112 74 L1117.8 90.2 L1134 96 L1117.8 101.8 L1112 118 L1106.2 101.8 L1090 96 L1106.2 90.2 Z" fill="#fff7d6"/>
+   <path class="fod-star s4" d="M938 218 L941.6 228.4 L952 232 L941.6 235.6 L938 246 L934.4 235.6 L924 232 L934.4 228.4 Z" fill="#ffffff"/>
+   <path class="fod-star s6" d="M1056 266 L1061.2 280.8 L1076 286 L1061.2 291.2 L1056 306 L1050.8 291.2 L1036 286 L1050.8 280.8 Z" fill="#ffe9a6"/>
+   <path class="fod-star s2" d="M214 101 L217.2 110.8 L227 114 L217.2 117.2 L214 127 L210.8 117.2 L201 114 L210.8 110.8 Z" fill="#fffdf2"/>
+   <path class="fod-star s5" d="M1282 214 L1285.2 222.8 L1294 226 L1285.2 229.2 L1282 238 L1278.8 229.2 L1270 226 L1278.8 222.8 Z" fill="#fff9e2"/>
+  </g>
+
+  <!-- Distant atmospheric horizon hills (soft blue-mist depth) -->
+  <path d="M0 544 Q240 486 520 526 T1040 502 T1440 534 L1440 660 L0 660 Z" fill="url(#fod-far-ridge)"/>
+
+  <!-- Cultivated Land: terraced fields of personal memory, knowledge & outcomes -->
+  <g class="fod-svg-hills">
+   <!-- Mid-ground warm sunlit ridges -->
+   <path d="M0 562 Q280 518 620 582 T1440 544 L1440 820 L0 820 Z" fill="url(#fod-hill-left)"/>
+   <path d="M460 584 Q880 506 1440 538 L1440 820 L460 820 Z" fill="url(#fod-hill-right)"/>
+   <!-- Sunlit rim highlight along the horizon ridge -->
+   <path d="M0 562 Q280 518 620 582 Q980 516 1440 538" fill="none" stroke="#f0c19d" stroke-opacity="0.55" stroke-width="2.2"/>
+   <!-- Foreground cultivated terrace -->
+   <path d="M0 622 Q360 586 780 634 Q1120 596 1440 618 L1440 820 L0 820 Z" fill="url(#fod-terrace-main)"/>
+   <!-- Sweeping plowed furrow rows (structured personal memories & records) -->
+   <path d="M-20 676 Q360 626 780 664 Q1140 628 1460 656" fill="none" stroke="#c7835f" stroke-opacity="0.44" stroke-width="3.2" stroke-linecap="round"/>
+   <path d="M-20 712 Q400 662 820 698 Q1160 666 1460 692" fill="none" stroke="#b67250" stroke-opacity="0.42" stroke-width="2.8" stroke-linecap="round"/>
+   <path d="M-20 748 Q420 704 860 734 Q1180 706 1460 730" fill="none" stroke="#a66444" stroke-opacity="0.38" stroke-width="2.4" stroke-linecap="round"/>
+   <!-- Deeper tilled foreground earth contours -->
+   <path d="M220 820 Q560 702 1080 684 L1440 690 L1440 820 Z" fill="#7a442e" fill-opacity="0.58"/>
+   <path d="M560 820 Q920 734 1440 726 L1440 820 Z" fill="#633624" fill-opacity="0.52"/>
+  </g>
+
+  <!-- Human-centered protagonist: expanded directly from the original Farm One Day icon -->
+  <g class="fod-svg-farmer" transform="translate(388 308) scale(0.96)">
+   <ellipse cx="164" cy="412" rx="76" ry="12" fill="#4f2b1c" fill-opacity="0.32"/>
+   <g class="fod-svg-legs">
+    <path d="M126 306 L162 306 L142 368 L120 409 L101 409 L115 362 Z" fill="#3f6f9e"/>
+    <path d="M158 306 L194 316 L204 409 L181 409 L174 352 L149 324 Z" fill="#4b7fb2"/>
+    <path d="M101 409 L126 409 C126 402 120 399 113 399 L102 403 Z" fill="#2f567d"/>
+    <path d="M181 409 L214 409 C214 402 206 398 197 399 L181 401 Z" fill="#2f567d"/>
+   </g>
+   <g class="fod-svg-farmer-upper">
+    <path d="M132 246 C144 222 174 214 196 226 L216 266 L192 314 L128 310 C125 288 126 264 132 246 Z" fill="#fffaf0"/>
+    <path d="M148 232 L119 253 C112 258 111 267 116 274 L144 303 L156 292 L136 266 L161 250 Z" fill="#f5ede0"/>
+    <path d="M188 242 L206 274 L224 316 L207 322 L187 284 L176 262 Z" fill="#fffaf0"/>
+    <path d="M150 288 L161 301" stroke="#d1c4b0" stroke-width="2" stroke-linecap="round"/>
+    <path d="M198 202 C214 202 224 214 222 228 C220 241 208 248 196 244 C187 241 183 232 184 221 C185 210 190 202 198 202 Z" fill="#e5a67e"/>
+    <path d="M187 215 C186 206 192 201 200 202 C198 209 195 215 192 221 Z" fill="#6b4231"/>
+    <path d="M170 192 C192 184 236 196 254 214 C258 218 256 223 250 222 C226 218 192 208 168 198 C164 196 165 193 170 192 Z" fill="#f3c969"/>
+    <path d="M188 194 L199 175 C203 170 211 169 218 172 L233 180 C238 183 241 190 241 201 L239 208 L188 194 Z" fill="#eab952"/>
+    <path d="M107 262 L292 384" stroke="#b9895a" stroke-width="9" stroke-linecap="round"/>
+    <path d="M291 372 L302 379 L282 414 L257 416 L278 394 Z" fill="#e6dfd0"/>
+    <circle cx="151" cy="291" r="10.5" fill="#e5a67e"/>
+    <circle cx="217" cy="334" r="10" fill="#e5a67e"/>
+    <path d="M242 414 Q264 403 288 414 Q298 408 310 415 L236 418 Z" fill="#522c1d"/>
+   </g>
+  </g>
+
+  <!-- Harvested Memory & Outcome Sprouts across the cultivated field -->
+  <g class="fod-svg-sprout-wrap">
+   <!-- Primary glowing sprout beside the farmer -->
+   <ellipse class="fod-sprout-aura" cx="734" cy="656" rx="68" ry="64" fill="url(#fod-sprout-halo)"/>
+   <ellipse cx="734" cy="702" rx="26" ry="7" fill="#4f2a1c" fill-opacity="0.58"/>
+   <g class="fod-svg-sprout" style="transform-origin:734px 700px">
+    <path d="M734 700 L734 656" stroke="#fde18b" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M734 679 C714 673 703 658 706 645 C721 646 731 658 734 673 Z" fill="#fde18b"/>
+    <path d="M734 672 C752 663 767 650 764 634 C748 636 737 650 734 667 Z" fill="#fff0b8"/>
+   </g>
+   <path class="fod-sprout-star" d="M734 606 L738.8 620.2 L753 625 L738.8 629.8 L734 644 L729.2 629.8 L715 625 L729.2 620.2 Z" fill="#fff8d6"/>
+
+   <!-- Secondary memory shoots along the cultivated terraces -->
+   <g transform="translate(954 648) scale(0.62)" opacity="0.92">
+    <ellipse cx="0" cy="-24" rx="46" ry="44" fill="url(#fod-sprout-halo)"/>
+    <ellipse cx="0" cy="8" rx="18" ry="5" fill="#4f2a1c" fill-opacity="0.45"/>
+    <path d="M0 6 L0 -26" stroke="#fce296" stroke-width="5" stroke-linecap="round"/>
+    <path d="M0 -10 C-15 -15 -24 -26 -21 -36 C-9 -35 -2 -26 0 -14 Z" fill="#fce296"/>
+    <path d="M0 -15 C14 -21 25 -32 23 -43 C11 -41 2 -31 0 -19 Z" fill="#fff2c2"/>
+   </g>
+   <g transform="translate(1152 630) scale(0.52)" opacity="0.86">
+    <ellipse cx="0" cy="-24" rx="44" ry="40" fill="url(#fod-sprout-halo)"/>
+    <path d="M0 6 L0 -24" stroke="#fce296" stroke-width="5" stroke-linecap="round"/>
+    <path d="M0 -9 C-14 -14 -22 -24 -20 -34 C-9 -33 -2 -24 0 -13 Z" fill="#fce296"/>
+    <path d="M0 -14 C13 -20 23 -30 21 -40 C10 -38 2 -29 0 -18 Z" fill="#fff2c2"/>
+   </g>
+   <g transform="translate(216 664) scale(0.56)" opacity="0.85">
+    <ellipse cx="0" cy="-22" rx="44" ry="40" fill="url(#fod-sprout-halo)"/>
+    <path d="M0 6 L0 -24" stroke="#fce296" stroke-width="5" stroke-linecap="round"/>
+    <path d="M0 -9 C-14 -14 -22 -24 -20 -34 C-9 -33 -2 -24 0 -13 Z" fill="#fce296"/>
+    <path d="M0 -14 C13 -20 23 -30 21 -40 C10 -38 2 -29 0 -18 Z" fill="#fff2c2"/>
+   </g>
+  </g>
+
+  <!-- Rising light motes linking cultivated memory on the ground with unknown stars above -->
+  <g class="fod-rising-motes">
+   <circle class="fod-firefly f1" cx="712" cy="566" r="3.4" fill="#fff8d6"/>
+   <circle class="fod-firefly f2" cx="792" cy="512" r="2.8" fill="#ffffff"/>
+   <circle class="fod-firefly f3" cx="932" cy="534" r="3.1" fill="#fff6cc"/>
+   <circle class="fod-firefly f1" cx="1064" cy="458" r="2.6" fill="#ffffff"/>
+   <circle class="fod-firefly f2" cx="628" cy="488" r="2.4" fill="#fff8d6"/>
+   <circle class="fod-firefly f3" cx="256" cy="548" r="2.5" fill="#fffdf2"/>
+  </g>
+
+  <!-- Seamless dissolve from the cultivated ground into the light-sky content flow below -->
+  <rect x="0" y="738" width="1440" height="82" fill="url(#fod-bottom-fade)"/>
+ </svg>
+
+ <div class="fod-hero-inner">
+  <div class="fod-hero-copy">
+   <p class="fod-hero-eyebrow">FARM ONE DAY</p>
+   <h2 class="fod-hero-title">锄禾一日</h2>
+   <p class="fod-hero-subtitle">深耕个人记忆与成果，仰望天际未知星辰</p>
+   <p id="fod-hero-date" class="fod-hero-date">每日简报 · 正在同步今日记录</p>
+  </div>
+  <button type="button" id="fod-hero-enter" class="fod-hero-cue"><span>下翻进入每日简报</span><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+ </div>
+</section>
+<section id="fod-reading" class="fod-flow-section" data-section-view="all"><p id="fod-legacy-history" hidden><a class="fod-secondary" href="debug/#history" target="_blank" rel="noopener">在 Soundlog 调试后台查看文件处理历史 ↗</a></p><div class="intro" id="fod-briefing-start"><p class="fod-chapter-kicker">概览 · 01</p><h1 id="title">每日简报</h1><p id="description">当天的工作进展、生活重点与健康记录。</p></div><section id="content" class="fod-section-body" aria-live="polite">正在打开记录…</section></section>
+<section id="fod-worklog" class="fod-flow-section" data-section-view="worklog" aria-labelledby="fod-worklog-title">
+ <div class="fod-worklog-heading"><div><p class="fod-chapter-kicker">概览 · 02</p><h1 id="fod-worklog-title">工作日志</h1>
  <p>按日期回查资料，把有依据的工作补进坚果云日志。</p></div>
  <button type="button" id="fod-obsidian" class="fod-secondary">Obsidian · 工作管理 ↗</button>
  </div>
@@ -25,6 +229,8 @@
  <p id="fod-month-status" class="fod-status" role="status" aria-live="polite"></p>
  </section>
 </section>
+<div id="fod-flow-sections"></div>
+<fieldset id="reading-format" hidden><legend>纪要版式</legend><label><input type="radio" name="layout" value="report" checked>经典报告</label><label><input type="radio" name="layout" value="time">时间回顾</label><label><input type="radio" name="layout" value="notes">精读笔记</label></fieldset>
 </main></div>
 <dialog id="settings-dialog" aria-labelledby="settings-heading">
 <div class="settings-title"><h2 id="settings-heading">设置</h2><button type="button" id="close-settings" aria-label="关闭设置">×</button></div>
@@ -40,7 +246,7 @@
 </div>
 <form id="daily-publishing-form" class="settings-section">
  <h3>每日成果发布</h3>
- <p class="quiet">整理昨天已有的资料，发布到 Soundlog 和 FarmersMemory。</p>
+ <p class="quiet">定时整理昨天的资料；手动发布可选择历史日期，补齐晚到的录音。</p>
  <div class="publishing-controls">
   <label class="memo-option"><input id="daily-enabled" type="checkbox" disabled> 启用定时发布</label>
   <label class="publishing-clock">每天 <input id="daily-time" type="time" step="60" required disabled> 本机时间</label>
@@ -60,11 +266,13 @@
  <div class="publishing-receipt">
   <p id="daily-run-status" role="status">正在读取发布状态…</p>
   <p id="daily-run-details" class="quiet" hidden></p>
+  <button type="button" id="daily-open-monitor" class="history-open fod-monitor-link">查看实时终端监控</button>
  </div>
  <button type="button" class="history-open" id="daily-retry" hidden>重新读取设置</button>
  <button type="button" class="history-open" id="daily-check-log">检查昨天的工作日志</button>
  <p id="daily-log-result" class="quiet" role="status" hidden></p>
  <p id="daily-settings-status" role="status" hidden></p>
+ <label class="publishing-clock" for="daily-target-date">手动发布日期 <select id="daily-target-date"><option value="">正在加载可发布日期…</option></select></label>
  <div class="settings-buttons">
   <button type="button" id="run-daily" class="history-open" disabled>发布昨天成果</button>
   <button type="submit" class="start-run" disabled>保存发布设置</button>
@@ -80,4 +288,41 @@
 <section id="fod-setting-worklog" role="tabpanel" aria-labelledby="fod-tab-worklog" hidden>
  <div class="settings-section"><h3>写入位置</h3><p>坚果云「工作管理 → 工作日志」中的月度 Markdown 文件。补写会从 FarmersMemory 和 Soundlog 定位工作线索，核对可读原件或逐句转写，只写入能找到依据的内容。</p></div>
 </section>
-</dialog></body></html>
+</dialog>
+<section id="fod-publish-monitor" class="fod-publish-monitor" hidden aria-label="Soundlog 实时流程监控" data-health="idle" data-mode="publish">
+ <div class="fod-pm-header">
+  <div class="fod-pm-title">
+   <span class="fod-pill-dot" aria-hidden="true"></span>
+   <strong id="fod-pm-heading">Soundlog 发布监控</strong>
+   <span id="fod-pm-badge" class="fod-pm-badge">空闲</span>
+  </div>
+  <div class="fod-pm-controls">
+   <button type="button" id="fod-pm-cancel" class="fod-pm-cancel" hidden title="中止当前会议纪要梳理">中止梳理</button>
+   <label class="fod-pm-filter"><input type="checkbox" id="fod-pm-key-only"> 仅看关键步骤</label>
+   <button type="button" id="fod-pm-refresh" title="立即刷新日志">↻</button>
+   <button type="button" id="fod-pm-close" aria-label="收起监控面板">×</button>
+  </div>
+ </div>
+ <div class="fod-pm-subbar">
+  <div class="fod-pm-tabs" role="tablist" aria-label="监控类型">
+   <button type="button" role="tab" class="fod-pm-tab active" data-pm-mode="publish" aria-selected="true">每日发布</button>
+   <button type="button" role="tab" class="fod-pm-tab" data-pm-mode="meeting" aria-selected="false">会议纪要</button>
+  </div>
+  <select id="fod-pm-job-picker" class="fod-pm-job-picker" aria-label="选择会议梳理任务" hidden></select>
+ </div>
+ <div class="fod-pm-meta">
+  <span id="fod-pm-target">日期：—</span>
+  <span id="fod-pm-elapsed">已耗时：—</span>
+  <span id="fod-pm-heartbeat">最近输出：—</span>
+  <span id="fod-pm-stats">调用：0</span>
+ </div>
+ <ol id="fod-pm-steps" class="fod-pm-steps" aria-label="执行阶段">
+  <li data-step="1"><span>1</span><em>取材核对</em></li>
+  <li data-step="2"><span>2</span><em>研读提炼</em></li>
+  <li data-step="3"><span>3</span><em>生成成果</em></li>
+  <li data-step="4"><span>4</span><em>归档核验</em></li>
+ </ol>
+ <div id="fod-pm-current" class="fod-pm-current">等待任务…</div>
+ <div id="fod-pm-log" class="fod-pm-log" role="log" aria-live="polite"></div>
+</section>
+</body></html>

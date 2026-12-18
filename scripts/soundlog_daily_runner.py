@@ -105,25 +105,317 @@ def active_analysis(pipeline):
         if marker.get('interrupted'):
             return None
         os.kill(marker['pid'], 0)
-    except (FileNotFoundError, ProcessLookupError):
+    except (FileNotFoundError, ProcessLookupError, PermissionError, ValueError, KeyError, TypeError):
         return None
     return marker
+
+
+def _clip(text, limit=150):
+    text = re.sub(r'\s+', ' ', str(text or '')).strip()
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def _format_ts(ts_seconds):
+    if not ts_seconds:
+        return ''
+    try:
+        return datetime.fromtimestamp(ts_seconds, TIMEZONE).strftime('%H:%M:%S')
+    except (OSError, ValueError, OverflowError):
+        return ''
+
+
+def _event_ts(event):
+    raw = event.get('timestamp')
+    if isinstance(raw, (int, float)):
+        return raw / 1000.0 if raw > 1e12 else float(raw)
+    if isinstance(raw, str):
+        try:
+            return datetime.fromisoformat(raw.replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _stage_from_command(cmd):
+    text = cmd.lower()
+    if any(k in text for k in ('archive-delivery', 'archive_delivery', 'daily_archive')):
+        return 'archive'
+    if any(k in text for k in ('soundlog_features.py products', 'soundlog_pipeline.py publish',
+                               'soundlog_pipeline.py finish', 'product-views')):
+        return 'publish'
+    if any(k in text for k in ('soundlog_pipeline.py ingest', 'materials.json', 'history-search',
+                               'period_review', 'prodreq-')):
+        return 'analyze'
+    if any(k in text for k in ('prepare-analysis', 'soundlog_daily_record', 'soundlog_pipeline.py status')):
+        return 'prepare'
+    return None
+
+
+def _summarize_tool(name, payload):
+    payload = payload if isinstance(payload, dict) else {}
+    lower = str(name or '').lower()
+    if lower in ('terminal', 'bash', 'run_command', 'shell'):
+        cmd = _clip(payload.get('command') or payload.get('cmd') or '', 150)
+        return 'cmd', '终端命令', cmd or lower, _stage_from_command(cmd), True
+    if lower in ('read_file', 'view_file', 'read'):
+        path = _clip(payload.get('path') or payload.get('file_path') or '', 140)
+        stage = 'analyze' if any(k in path for k in ('prodreq-', 'materials.json', 'sources/')) else None
+        return 'read', '读取文件', path or lower, stage, False
+    if lower in ('write_file', 'edit_file', 'replace_file_content', 'write', 'edit'):
+        path = _clip(payload.get('path') or payload.get('file_path') or '', 140)
+        stage = 'publish' if 'products' in path else ('analyze' if 'result' in path else None)
+        return 'write', '写入文件', path or lower, stage, True
+    if lower in ('search_files', 'grep', 'glob', 'find_files'):
+        target = _clip(payload.get('pattern') or payload.get('query') or payload.get('path') or '', 120)
+        return 'search', '检索资料', target or lower, None, False
+    detail = _clip(next((v for v in payload.values() if isinstance(v, str) and v.strip()), name), 120)
+    return 'tool', str(name or '工具'), detail, None, False
+
+
+_STAGE_ORDER = {'idle': 0, 'prepare': 1, 'analyze': 2, 'publish': 3, 'archive': 4, 'done': 5}
+_STAGE_LABELS = {
+    'idle': '等待开始',
+    'prepare': '取材核对',
+    'analyze': '研读提炼',
+    'publish': '生成成果',
+    'archive': '归档核验',
+    'done': '发布完成',
+}
+
+
+def live_progress(pipeline, *, running_override=False, running_date=None, limit=60):
+    now = datetime.now(TIMEZONE).timestamp()
+    marker = active_analysis(pipeline)
+    runs_dir = pipeline.home/'daily-runs'
+    receipts = sorted(runs_dir.glob('????-??-??.json'), key=lambda p: p.stat().st_mtime, reverse=True) if runs_dir.exists() else []
+    running = bool(marker or running_override)
+    if not running:
+        try:
+            running = is_running(pipeline)
+        except OSError:
+            running = False
+
+    day = (marker or {}).get('date') or (running_date if running else None)
+    receipt = None
+    if day and (runs_dir/f'{day}.json').is_file():
+        try:
+            receipt = json.loads((runs_dir/f'{day}.json').read_text())
+        except (OSError, ValueError):
+            receipt = None
+    if receipt is None and receipts:
+        try:
+            receipt = json.loads(receipts[0].read_text())
+            day = day or receipt.get('date')
+        except (OSError, ValueError):
+            receipt = None
+
+    state = 'running' if running else (receipt.get('state') if receipt else 'idle')
+    if state == 'running' and not running:
+        state = 'interrupted'
+
+    log_path = runs_dir/f'{day}.log' if day else None
+    events = []
+    pending_calls = {}
+    stage = 'prepare' if running else ('done' if state in ('published', 'reused', 'repaired', 'reused_source_unreadable') else 'idle')
+    tool_calls = 0
+    error_count = 0
+    first_ts = None
+    last_ts = None
+    log_bytes = 0
+    summary_text = ''
+
+    def advance(next_stage):
+        nonlocal stage
+        if next_stage and _STAGE_ORDER.get(next_stage, 0) > _STAGE_ORDER.get(stage, 0):
+            stage = next_stage
+
+    if log_path and log_path.is_file():
+        try:
+            stat = log_path.stat()
+            log_bytes = stat.st_size
+            last_ts = stat.st_mtime
+            raw_lines = log_path.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            raw_lines = []
+        for idx, line in enumerate(raw_lines):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith('{'):
+                try:
+                    ev = json.loads(stripped)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                ts = _event_ts(ev)
+                if ts:
+                    first_ts = ts if first_ts is None else min(first_ts, ts)
+                    last_ts = max(last_ts or 0, ts)
+                ev_type = ev.get('type')
+                if ev_type == 'system' and ev.get('subtype') == 'init':
+                    events.append({'id': idx, 'time': _format_ts(ts), 'kind': 'system',
+                                   'label': '启动会话', 'detail': '分析引擎已启动，开始检查当日资料',
+                                   'key': True, 'isError': False})
+                    advance('prepare')
+                elif ev_type == 'tool_use':
+                    tool_calls += 1
+                    kind, label, detail, next_stage, is_key = _summarize_tool(ev.get('name'), ev.get('input'))
+                    advance(next_stage)
+                    call_id = ev.get('tool_call_id') or ev.get('id') or f'call-{idx}'
+                    row = {'id': idx, 'time': _format_ts(ts), 'kind': kind, 'label': label,
+                           'detail': detail, 'key': is_key, 'isError': False, 'pending': True}
+                    pending_calls[call_id] = row
+                    events.append(row)
+                elif ev_type == 'tool_result':
+                    call_id = ev.get('tool_call_id') or ev.get('id')
+                    is_err = bool(ev.get('is_error'))
+                    if is_err:
+                        error_count += 1
+                    dur = ev.get('duration_ms')
+                    row = pending_calls.pop(call_id, None)
+                    if row is not None:
+                        row['pending'] = False
+                        if isinstance(dur, (int, float)):
+                            row['durationMs'] = int(dur)
+                        if is_err:
+                            row['isError'] = True
+                            row['key'] = True
+                    elif is_err:
+                        events.append({'id': idx, 'time': _format_ts(ts), 'kind': 'error',
+                                       'label': '执行报错', 'detail': _clip(ev.get('output'), 140),
+                                       'key': True, 'isError': True})
+                elif ev_type == 'item.completed':
+                    item = ev.get('item', {})
+                    if isinstance(item, dict) and item.get('type') == 'agent_message':
+                        summary_text = _clip(item.get('text'), 180)
+                        events.append({'id': idx, 'time': _format_ts(ts), 'kind': 'summary',
+                                       'label': '执行摘要', 'detail': summary_text, 'key': True, 'isError': False})
+                elif ev_type == 'result':
+                    summary_text = _clip(ev.get('text') or ev.get('result'), 180)
+                    is_err = bool(ev.get('exit_code'))
+                    if is_err:
+                        error_count += 1
+                    else:
+                        advance('done')
+                    events.append({'id': idx, 'time': _format_ts(ts), 'kind': 'error' if is_err else 'result',
+                                   'label': '发布异常' if is_err else '执行完成',
+                                   'detail': summary_text or '分析进程已退出', 'key': True, 'isError': is_err})
+            elif stripped.startswith(('Traceback', 'Error:', '每日发布失败')):
+                error_count += 1
+                events.append({'id': idx, 'time': '', 'kind': 'error', 'label': '错误日志',
+                               'detail': _clip(stripped, 140), 'key': True, 'isError': True})
+
+    if not running:
+        for row in pending_calls.values():
+            row['pending'] = False
+
+    if first_ts is None and receipt and receipt.get('checkedAt'):
+        try:
+            first_ts = datetime.fromisoformat(receipt['checkedAt']).timestamp()
+        except ValueError:
+            first_ts = None
+
+    if running:
+        elapsed_seconds = max(0, int(now - first_ts)) if first_ts else 0
+        idle_seconds = max(0, int(now - last_ts)) if last_ts else elapsed_seconds
+        if idle_seconds >= 240:
+            health = 'stalled'
+            health_label = '疑似卡住'
+        elif idle_seconds >= 90:
+            health = 'thinking'
+            health_label = '等待响应'
+        else:
+            health = 'active'
+            health_label = '正常执行'
+    else:
+        elapsed_seconds = max(0, int((last_ts - first_ts))) if (first_ts and last_ts and last_ts >= first_ts) else 0
+        idle_seconds = max(0, int(now - last_ts)) if last_ts else None
+        if state in ('published', 'reused', 'repaired', 'reused_source_unreadable'):
+            health = 'completed'
+            health_label = '已完成'
+        elif state in ('failed', 'interrupted'):
+            health = 'failed'
+            health_label = '发布异常' if state == 'failed' else '上次中断'
+        else:
+            health = 'idle'
+            health_label = '空闲'
+
+    current_action = ''
+    if running:
+        active_pending = list(pending_calls.values())
+        if active_pending:
+            cur = active_pending[-1]
+            current_action = f"{cur['label']}：{cur['detail']}"
+        elif events:
+            cur = events[-1]
+            current_action = f"最近完成 {cur['label']}：{cur['detail']}"
+        else:
+            current_action = '正在初始化分析进程与读取当日来源…'
+    elif receipt and receipt.get('error'):
+        current_action = _clip(receipt['error'], 160)
+    elif summary_text:
+        current_action = summary_text
+
+    return {
+        'running': running,
+        'date': day,
+        'state': state,
+        'engine': (receipt or {}).get('engine'),
+        'trigger': (receipt or {}).get('trigger'),
+        'pid': (marker or {}).get('pid'),
+        'stage': stage,
+        'stageIndex': min(4, _STAGE_ORDER.get(stage, 0)),
+        'stageLabel': _STAGE_LABELS.get(stage, '等待开始'),
+        'health': health,
+        'healthLabel': health_label,
+        'startedAt': _format_ts(first_ts),
+        'lastActivityAt': _format_ts(last_ts),
+        'elapsedSeconds': elapsed_seconds,
+        'idleSeconds': idle_seconds,
+        'logBytes': log_bytes,
+        'toolCalls': tool_calls,
+        'errorCount': error_count,
+        'currentAction': current_action,
+        'error': (receipt or {}).get('error'),
+        'checkedAt': (receipt or {}).get('checkedAt'),
+        'events': events[-limit:],
+    }
 
 
 def reading_results(pipeline):
     marker = active_analysis(pipeline)
     if marker and marker['snapshot']:
-        return json.loads((pipeline.home/'daily-reading-snapshot.json').read_text())
+        result = json.loads((pipeline.home/'daily-reading-snapshot.json').read_text())
+    else:
+        try:
+            result = product_view.results(pipeline)
+        except (ValueError, OSError, KeyError):
+            # Publication may have started after the first marker check.
+            marker = active_analysis(pipeline)
+            if (marker and marker['snapshot']) or (pipeline.home/'active-daily-analysis.json').exists():
+                snapshot = pipeline.home/'daily-reading-snapshot.json'
+                if snapshot.exists():
+                    result = json.loads(snapshot.read_text())
+                else:
+                    raise
+            else:
+                raise
+    # Keep this separate from the stable reading snapshot: audio may arrive
+    # while an earlier semantic delivery is still being read.
     try:
-        return product_view.results(pipeline)
-    except (ValueError, OSError, KeyError):
-        # Publication may have started after the first marker check.
-        marker = active_analysis(pipeline)
-        if (marker and marker['snapshot']) or (pipeline.home/'active-daily-analysis.json').exists():
-            snapshot = pipeline.home/'daily-reading-snapshot.json'
-            if snapshot.exists():
-                return json.loads(snapshot.read_text())
-        raise
+        pending = product_view.pending_audio_dates(pipeline)
+    except (OSError, ValueError, KeyError, TypeError):
+        pending = []
+    if marker:
+        pending = sorted(set(pending) | set(result.get('pendingAudioDates', [])), reverse=True)
+    if pending:
+        result['pendingAudioDates'] = pending
+    else:
+        result.pop('pendingAudioDates', None)
+    if pending and marker:
+        result['analysisDate'] = marker['date']
+    return result
 
 
 def deliver(pipeline, day, work_log, *, trigger, cli=DEFAULT_CLI, check=False):
@@ -201,6 +493,12 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
             # A repair run can start with an incomplete delivery.
             has_snapshot = snapshot.is_file()
         else:
+            try:
+                pending = product_view.pending_audio_dates(pipeline)
+            except (OSError, ValueError, KeyError, TypeError):
+                pending = []
+            if pending:
+                stable['pendingAudioDates'] = pending
             write_json(snapshot, stable)
             has_snapshot = True
         write_json(pipeline.home/'active-daily-analysis.json',
@@ -218,6 +516,7 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
 有实质材料时使用 prepare-analysis --date {day} --work-log "{work_log}"；检查请求，续做 ingest、publish、finish
 及 soundlog_features.py products。若管线返回 reused，只补齐本日成果页或归档，
 不要强制重做。成果方案须保留其他日期已审阅活动，更新目标日内容，并按 pipeline-agent.md 填写目标日期的 dayBriefs。
+会议部分在本轮每日发布中只需做好第一步按日期概括（识别各场会议并给出简洁摘要、要点与待办），无需自动做深度六段式梳理（第二步由用户在界面按需触发）。
 需要时生成有依据的跨天复盘，最后 archive-delivery --date {day} 并回读。
 只读并保留已存在的人工编辑或冲突。检查其他日期待续任务时立即结束。
 保留原文及时间、证据和身份边界。避免把推测、引述、历史承诺和当前状态混淆。
@@ -320,11 +619,17 @@ def schedule_view(pipeline):
             last_run['workLogState'] = record['workLogState']
         if last_run.get('state') == 'running' and not running:
             last_run.update(state='interrupted')
+    target = (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
+    dates = set(product_view.delivery_days(pipeline.delivery))
+    index = pipeline.audio_archive/'latest.json'
+    if index.exists():
+        dates.update(json.loads(index.read_text())['days'])
+    dates.add(target)
     return {'enabled': config is not None and job.returncode == 0, 'time': _clock(config),
             'cli': _configured_cli(config),
             'cliOptions': agent_runner.cli_options(),
             'running': running, 'lastRun': last_run,
-            'targetDate': (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()}
+            'targetDate': target, 'availableDates': sorted(d for d in dates if d<=target)[::-1]}
 
 
 def _work_log(config):
@@ -342,7 +647,12 @@ def check_work_log(pipeline):
     return {'date': day, 'file': month.name, 'state': result['state']}
 
 
-def start_manual(pipeline):
+def start_manual(pipeline, day=None):
+    from soundlog_memory.evidence import day_bounds
+    if day is not None:
+        day_bounds(day)
+        if day >= datetime.now(TIMEZONE).date().isoformat():
+            raise ValueError('请选择昨天或更早的日期')
     config = _agent_config(pipeline)
     work_log = _work_log(config)
     cli = _configured_cli(config)
@@ -352,6 +662,8 @@ def start_manual(pipeline):
     runtime.mkdir(parents=True, exist_ok=True)
     command = ['/usr/bin/python3', str(Path(__file__).resolve()), '--root', str(pipeline.root),
                '--work-log', str(work_log), '--cli', cli]
+    if day is not None:
+        command.extend(['--date', day])
     with (runtime/'manual-launch.log').open('ab') as log:
         return subprocess.Popen(command, cwd=pipeline.root, stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

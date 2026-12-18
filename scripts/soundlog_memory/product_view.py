@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from .library_tools import library
 from .store import write_json
-from . import daily_archive, personal_items, workbench_view, reading_cards
+from . import daily_archive, meeting_minutes, meeting_refiner, personal_items, workbench_view, reading_cards
 
 
 def _digest(value):
@@ -54,6 +54,8 @@ def publish(root, spec):
                     raise ValueError('成果段落必须有活动范围内的依据')
                 if section == 'actions' and any('actions' not in facts[fid]['selectedCategories'] for fid in row['factIds']):
                     raise ValueError('待办不能从非事项材料生成')
+        if item['kind'] == 'meeting':
+            meeting_minutes.validate_meeting(item, facts)
         for fid in ids: bindings[fid] = _fact_digest(facts[fid])
     # A reviewed day with no retained facts can be delivered without an activity.
     fact_days = {fact['date'] for fact in facts.values()}
@@ -95,7 +97,17 @@ def publish(root, spec):
     if path.exists() and json.loads(path.read_text()) != document:
         raise ValueError('已有成果版本冲突')
     write_json(path, document)
-    write_json(folder/'receipt.json', {'state':'completed', 'artifacts':{'view.json': hashlib.sha256(path.read_bytes()).hexdigest()}})
+    artifacts = {'view.json': hashlib.sha256(path.read_bytes()).hexdigest()}
+    serialized_meetings = {}
+    for row in _activities(document, facts):
+        if row.get('kind') == 'meeting' and row.get('structured'):
+            serialized_meetings.setdefault(row['date'], []).append(row)
+    for day, rows in serialized_meetings.items():
+        md_name = f'meetings-{day}.md'
+        md_path = folder / md_name
+        md_path.write_text(meeting_minutes.render_day_meetings_markdown(day, rows), encoding='utf-8')
+        artifacts[md_name] = hashlib.sha256(md_path.read_bytes()).hexdigest()
+    write_json(folder/'receipt.json', {'state':'completed', 'artifacts':artifacts})
     write_json(home/'latest.json', {'id':identifier})
     return {'id':identifier, 'activities':len(spec['activities'])}
 
@@ -165,7 +177,7 @@ def _activities(document, facts):
         fs = [facts[fid] for fid in item['factIds']]
         start = min(f['recordedStart'] for f in fs)[11:16]
         end = max(f['recordedEnd'] for f in fs)[11:16]
-        clean = {k:item[k] for k in ('kind','title','summary','date')}
+        clean = {k:item[k] for k in ('id','kind','title','summary','date')}
         clean['time'] = start + '—' + end
         for section in ('minutes','decisions','actions','openItems'):
             clean[section] = [{k:row[k] for k in ('text','owner','due') if row.get(k)} for row in item.get(section, [])]
@@ -174,6 +186,7 @@ def _activities(document, facts):
                 ({'time': min(facts[fid]['recordedStart'] for fid in row['factIds'])[11:16],
                   'text': row['text']} for row in item.get('minutes', [])),
                 key=lambda row: row['time'])
+            meeting_minutes.serialize_meeting(item, facts, clean)
         output.append(clean)
     return output
 
@@ -200,12 +213,66 @@ def _followups(delivery, facts):
     return sorted(followups, key=lambda item: item['timeline'][-1]['date'], reverse=True)
 
 
+def pending_audio_dates(pipeline):
+    """Detect newly archived audio not included in the last published daily inputs."""
+    from .basic_memory_daily import read_sources
+    index = pipeline.audio_archive / 'latest.json'
+    if not index.exists():
+        return []
+    days = json.loads(index.read_text())['days']
+    catalog = delivery_days(pipeline.delivery)
+    processed = pipeline.state().get('basicMemoryDayHashes', {})
+    pending = []
+    for day in sorted(days, reverse=True):
+        bundle = catalog.get(day)
+        if not bundle:
+            pending.append(day)
+            continue
+        fingerprint = processed.get(day)
+        source_record = pipeline.home / 'same-day-sources' / (str(fingerprint) + '.json')
+        if not source_record.is_file():
+            # Legacy deliveries lack a reliable input fingerprint; do not
+            # mistake migration timestamps for new recording material.
+            continue
+        previous = json.loads(source_record.read_text()).get('audio', {})
+        if previous.get('state') == 'no_entries':
+            pending.append(day)
+            continue
+        # Existing source records are written when analysis begins. Only re-read
+        # newer synced inputs; compare the fingerprint rather than file mtime.
+        if pipeline.notes is not None:
+            path = pipeline.notes / 'soundlog/sources' / (day + '.json')
+            if path.is_file() and path.stat().st_mtime_ns > source_record.stat().st_mtime_ns:
+                try:
+                    _, current = read_sources(pipeline.notes, day)
+                except (OSError, ValueError, KeyError):
+                    continue
+                if current['fingerprint'] != previous.get('fingerprint'):
+                    pending.append(day)
+    return pending
+
+
 def results(pipeline):
     catalog_path = pipeline.delivery/'catalog.json'
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else {'days':{}}
     facts = {f['id']:f for f in library(pipeline.delivery)} if catalog['days'] else {}
+    latest_pointer = pipeline.delivery/'product-views/latest.json'
+    latest_id = json.loads(latest_pointer.read_text())['id'] if latest_pointer.exists() else None
     document = _latest_view(pipeline)
     activities = _activities(document, facts)
+    refine_statuses = meeting_refiner.all_statuses(pipeline)
+    for act in activities:
+        if act.get('kind') != 'meeting' or not act.get('id'):
+            continue
+        key = f"{act['date']}/{act['id']}"
+        if key in refine_statuses:
+            act['refineStatus'] = refine_statuses[key]
+        refined = meeting_refiner.load_refined(pipeline, act['date'], act['id'])
+        if refined:
+            act['step1Summary'] = act.get('summary', '')
+            for field in ('structured', 'refined', 'refinedAt', 'title', 'summary', 'meta', 'topics', 'actions', 'keyQuotes', 'risks', 'sourceNotes'):
+                if field in refined:
+                    act[field] = refined[field]
     briefs = document.get("briefs", {}) if document else {}
     curated = {a['date'] for a in activities}
     days = []
@@ -215,9 +282,13 @@ def results(pipeline):
         review = workbench_view.artifact(pipeline.delivery, bundle+'/'+date+'/daily-review.json')
         brief = briefs.get(date, {})
         sections = brief.get('sections', {}) if brief.get('bundle') == bundle else {}
+        structured_md = (f'product-views/{latest_id}/meetings-{date}.md'
+                         if latest_id and (pipeline.delivery/'product-views'/latest_id/f'meetings-{date}.md').is_file()
+                         else None)
         days.append({'date':date, 'sections':sections, 'summary':review.get('overview') or '', 'archive':archives[date],
                      'reviewDocument':f'{bundle}/{date}/daily-review.md',
-                     'minutes':f'{bundle}/{date}/minutes.md' if date in meeting_dates else None})
+                     'minutes':f'{bundle}/{date}/minutes.md' if date in meeting_dates else None,
+                     'structuredMinutes':structured_md})
         if date in curated: continue
         scenes = workbench_view.artifact(pipeline.delivery, bundle+'/'+date+'/scenes.json')['reviewedScenes']
         for scene in scenes:

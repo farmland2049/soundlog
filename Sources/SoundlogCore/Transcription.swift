@@ -192,7 +192,7 @@ public struct DefaultAtomicFileStreamingWriter: AtomicFileStreamingWriting {
 public struct TranscriptionPipeline: Sendable {
     public let engine: any TranscriptionEngine
     public init(engine: any TranscriptionEngine) { self.engine = engine }
-    public func run(file: URL, runDirectory: URL, parameters: [String: String] = [:]) async throws -> RawTranscription {
+    public func run(file: URL, runDirectory: URL, parameters: [String: String] = [:], writeMarkdown: Bool = true) async throws -> RawTranscription {
         let start: RecordingStart
         do { start = try RecordingStart(filename: file.lastPathComponent) } catch { throw TranscriptionError.invalidStartTime(file.lastPathComponent) }
         let hash = try SHA256.file(file), result = try await engine.transcribe(file: file)
@@ -210,7 +210,10 @@ public struct TranscriptionPipeline: Sendable {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let rawData = try encoder.encode(raw)
         try AtomicFile.write(rawData, to: runDirectory.appendingPathComponent("raw.json"))
-        if hasWords { let rendered = try render(raw: raw); try AtomicFile.write(Data(rendered.utf8), to: runDirectory.appendingPathComponent("transcript.md")) }
+        if hasWords && writeMarkdown {
+            let rendered = try render(raw: raw)
+            try AtomicFile.write(Data(rendered.utf8), to: runDirectory.appendingPathComponent("transcript.md"))
+        }
         return raw
     }
     public func render(raw: RawTranscription) throws -> String {
@@ -228,7 +231,7 @@ public struct FileProcessingResult: Sendable { public let file: URL; public let 
 public struct TranscriptionRun: Sendable {
     public let engine: any TranscriptionEngine
     public init(engine: any TranscriptionEngine) { self.engine = engine }
-    public func process(files: [URL], runDirectory: URL, parameters: [String: String] = [:], forceRerun: Bool = false) async -> [FileProcessingResult] {
+    public func process(files: [URL], runDirectory: URL, parameters: [String: String] = [:], forceRerun: Bool = false, writeMarkdown: Bool = true) async -> [FileProcessingResult] {
         var outcomes: [FileProcessingResult] = []
         for file in files {
             do {
@@ -240,7 +243,7 @@ public struct TranscriptionRun: Sendable {
                 if decision == .reuse { outcomes.append(FileProcessingResult(file: file, outputDirectory: output, decision: decision)); continue }
                 var failed = false
                 do {
-                    let raw = try await TranscriptionPipeline(engine: engine).run(file: file, runDirectory: output, parameters: parameters)
+                    let raw = try await TranscriptionPipeline(engine: engine).run(file: file, runDirectory: output, parameters: parameters, writeMarkdown: writeMarkdown)
                     let state: TranscriptionState = raw.status == "completed_with_text" ? .completedWithText : .completedNoText
                     let status = TranscriptionStatus(state: state, fingerprint: fingerprint)
                     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

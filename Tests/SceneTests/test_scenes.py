@@ -252,6 +252,10 @@ class PipelineTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root/'scripts').mkdir()
         shutil.copy(ROOT/'scripts/process-inbox.sh', self.root/'scripts/process-inbox.sh')
+        # 归档步骤由 scripts/soundlog_pipeline.py 承担，夹具需带上入口及依赖包。
+        shutil.copy(ROOT/'scripts/soundlog_pipeline.py', self.root/'scripts/soundlog_pipeline.py')
+        shutil.copy(ROOT/'scripts/soundlog_daily_record.py', self.root/'scripts/soundlog_daily_record.py')
+        shutil.copytree(ROOT/'scripts/soundlog_memory', self.root/'scripts/soundlog_memory')
         self.inbox = self.root/'录音/待处理'
         self.inbox.mkdir(parents=True)
         self.archive = self.root/'录音/已归档'
@@ -280,15 +284,18 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse((self.inbox/self.filename).exists())
         self.assertEqual((self.archive/self.filename).read_bytes(), b'original')
 
-    def test_material_failure_retains_input_and_reports_failure(self):
-        self.script('prepare_llm_material.py', 2)
+    def test_cli_failure_retains_input_and_reports_failure(self):
+        cli = self.root/'.build/release/SoundlogCLI'
+        cli.write_text('#!/usr/bin/env python3\nimport sys\nsys.exit(2)\n')
+        cli.chmod(0o755)
         r = self.run_pipeline()
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue((self.inbox/self.filename).exists())
         self.assertFalse((self.archive/self.filename).exists())
 
-    def test_aggregate_failure_returns_failure_after_archiving(self):
-        self.script('build_daily_scenes.py', 2)
+    def test_archive_failure_returns_failure_after_archiving(self):
+        # 当前归档由 scripts/soundlog_pipeline.py archive 承担；失败须在已归档源文件后如实报错。
+        self.script('soundlog_pipeline.py', 2)
         r = self.run_pipeline()
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual((self.archive/self.filename).read_bytes(), b'original')

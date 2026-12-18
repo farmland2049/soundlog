@@ -27,7 +27,7 @@ public struct SpeakerAlignedTranscriptDocument: Codable, Equatable, Sendable {
 public struct SpeakerTranscriptAlignmentPipeline: Sendable {
     public init() {}
 
-    public func run(file: URL, runDirectory: URL) throws -> SpeakerAlignedTranscriptDocument {
+    public func run(file: URL, runDirectory: URL, writeMarkdown: Bool = true) throws -> SpeakerAlignedTranscriptDocument {
         let rawURL = runDirectory.appendingPathComponent("raw.json")
         let speakerURL = runDirectory.appendingPathComponent("speaker-timeline.json")
         let raw = try JSONDecoder().decode(RawTranscription.self, from: Data(contentsOf: rawURL))
@@ -42,7 +42,9 @@ public struct SpeakerTranscriptAlignmentPipeline: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try AtomicFile.write(try encoder.encode(document), to: runDirectory.appendingPathComponent("speaker-aligned-transcript.json"))
-        try AtomicFile.write(Data(render(document: document, transcript: raw).utf8), to: runDirectory.appendingPathComponent("speaker-aligned-transcript.md"))
+        if writeMarkdown {
+            try AtomicFile.write(Data(render(document: document, transcript: raw).utf8), to: runDirectory.appendingPathComponent("speaker-aligned-transcript.md"))
+        }
         return document
     }
 

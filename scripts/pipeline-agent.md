@@ -4,7 +4,7 @@
 
 ## 次日上午定时分析
 
-本机定时任务在 Asia/Shanghai 每天上午 9 点运行，只处理前一个自然日的已有归档。先用 `soundlog_daily_record.py --date YYYY-MM-DD --work-log <工作日志目录>` 只读核对当天来源，确认有实质内容后再创建分析请求。可以续做同日未完成任务。其他日期占用管线时保留当前任务并报告阻塞。当天只有自动执行回执或没有实质资料时结束本轮。
+macOS LaunchAgent 每天按 Soundlog App「设置 → 每日成果发布」中的本机时间运行 `scripts/soundlog_daily_runner.py`，默认 10:00。选中的 CLI 按北京时间处理前一个自然日的已有归档，默认使用 Hermes。先用 `soundlog_daily_record.py --date YYYY-MM-DD --work-log <工作日志目录>` 只读核对当天来源，确认有实质内容后再创建分析请求。可以续做同日未完成任务。其他日期占用管线时保留当前任务并报告阻塞。当天只有自动执行回执或没有实质资料时结束本轮。
 
 使用 `prepare-analysis`、同日核对和历史情境核对完成提炼与筛选，然后作日交付、派生更新及成果页发布。优先呈现依据明确的经历、讨论、结论和行动。已有同一批输入的成果可直接复用，补齐缺的发布或归档步骤后，再核对成果页和 Basic Memory 正文。迟到的资料可通过指定日期重新核对。导入和转写录音继续使用原入口。
 
@@ -15,10 +15,14 @@
 每次生成每日记录、每日复盘或相关功能总结，按成果的实际自然日逐日核对。处理历史积压时查历史录音对应日期；直接受托总结指定日期时查该日期，即使该日没有录音，也可依据实际存在的文字记录完成总结。接续到筛选或扩展阶段时，若本轮未核对同日来源，先补查。
 
 - 录音：使用 Basic Memory 的 `soundlog/sources/YYYY-MM-DD.json` 及据此生成的分析请求。既有成果可用于核对，录音引文按证据 ID 回查。
-- Basic Memory：从工作区 `05-日常工具/BasicMemory/笔记/` 查 `工作日结/YYYY-MM-DD.md`、`长期记忆/事件/` 和同日直接相关的笔记。仅取与本次成果相关的段落，优先核对原始记录和明确更正。既有 Soundlog 归档与对应录音同源，去重时按同一来源处理。
+- Basic Memory：从工作区 `05-日常工具/farmersmemory/笔记/` 查 `工作日结/YYYY-MM-DD.md`、`长期记忆/事件/` 和同日直接相关的笔记。仅取与本次成果相关的段落，优先核对原始记录和明确更正。既有 Soundlog 归档与对应录音同源，去重时按同一来源处理。
 - 工作管理：在本机坚果云挂载目录中打开 `工作管理/工作日志/YYYYMM.md`（macOS 挂载目录通常为 `~/Library/CloudStorage/坚果云-*/`），取对应日期段落。日期可以用紧凑月日标记，例如 11 月 26 日对应 `1126`。影响工作结论和状态时，按已有保密范围核对该条记录所指向的同日原件。
 
 把同一事件合并表述，保留各来源提供的不同信息。外部补充在相关结论旁注明来源名称、笔记或文件路径和日期小节。明确更正以能核实的更正为准，其余冲突标明待核实；以原记录的状态和归属为准。仅把符合当前成果用途和保密范围的必要信息写入交付。查无当天记录与无法读取是两种情况，均在成果的来源说明中如实标注，继续用已核实资料交付。
+
+每日成果页发布时，在 products 方案的 `dayBriefs` 中写入目标日期，例如 `{"2026-12-01":{"bundle":"<catalog.json 中当天的交付版本>","sections":{"work":"…","life":"…","personalHealth":"…","healthDiscussion":"…"}}}`。只填写有同日依据的栏目，每栏一至两句，先写当天具体进展、结果或决定，再写影响判断的条件。工作与生活覆盖有记录的主要时段，同日文字进展可注明“工作日志记载”。健康部分整理有明确本人归属的睡眠、运动、饮食、身体感受、检查或就医记录；数字和单位照原记录保留。他人自述、群体宣教及媒体内容只可进入健康话题，并写明语境。没有材料的栏目省略。界面用录音首次记录时间构建时间轴，未注明时刻的文字日结只进概括。发布服务按日交付版本保留已写好的简报。
+
+成果方案还可提交 `readingCards`，键是跨日稳定的主题编号。每张卡填写 kind、title、history，每次进展含 text 与同一天的 factIds。有值得保留的原话时用 quote 卡，填写 quote（引用片段逐字子串）、context、reading。遇到真实备选方案时用 choice，填写 options 数组与 focus。明确表达愿望时用 wish，填写 reason、nextStep，整理者提出的下一步需标为建议，并保留发言归属。更新同一主题时沿用编号并提交完整进展，引用日期换版需重新审阅；删除一张卡可传 null。不设每日数量，材料不足时省略。日记插画与时间轴由页面在本机绘制，系统提醒只在读者选定时间后创建。
 
 发布前把跨来源日总结写入当日 `dailyReviews.overview`。后续整理纪要、交谈、事项、学习与知识、创作和跨天复盘时，按栏目用途用同日资料补充与核对。录音事实、引文、时间轴及要求录音证据的场景或事项字段仍按现有验证规则提交。仅由文字记录支持的内容放入日总结并明确出处；需要向用户另行交付某个功能总结时可引用相应文字原件。
 
@@ -62,7 +66,7 @@ Soundlog 不按时间表处理录音。工作台与命令行保留手动入口�
 
 新增日交付：筛选清单可附 dailyReviews，键为实际日期，每日含 overview（agent基于当日材料的概括）和 highlights（当日保留fact编号数组）；应实际填写，未填仅生成索引，不能称已完成每日复盘。交付器自动生成日期首页、timeline.md/json、daily-review.md/json和内容卡片，并刷新事项线索账本。事项自动跨天归并尚未实现，当前状态保持未知。
 
-证据问答入口：`python3 scripts/soundlog_library.py ask 问题 --query 检索词` 可重复传词，默认搜索已交付内容及可用的完整原文快照。读取其目录request.json，必要时用更多词补查。回答JSON须含questionId、reviewer、status(answered/unknown)、claims（各项text与evidence的id/quote）、unknown。程序核对引用，结论仍由agent根据实际原文判断。用 `python3 scripts/soundlog_library.py answer --question 问题编号 --file 回答.json` 保存，禁止假装浏览器已能即时调用模型。
+证据问答入口：App 的「调试后台 → 证据问答」提交后由 Soundlog 服务调用 Hermes CLI 并核对引用。命令行使用 `python3 scripts/soundlog_library.py ask 问题 --query 检索词` 创建问题，再用 `python3 scripts/soundlog_library.py solve --question 问题编号` 运行同一分析器。检索以按日录音归档及已交付内容为来源，旧项目可读取场景快照。人工复核时可补查并直接提交回答 JSON，须包含 questionId、reviewer、status（answered / unknown）、claims（各项 text 与 evidence 的 id / quote）和 unknown。用 `python3 scripts/soundlog_library.py answer --question 问题编号 --file 回答.json` 保存。
 
 ## 完整产品扩展阶段（A—F）
 
@@ -90,7 +94,7 @@ Soundlog 不按时间表处理录音。工作台与命令行保留手动入口�
 
 主入口为成果页，原工作台在`/debug/`作调试后台。新交付后，当前agent须将明确内容合并为会议、交谈或事件，在私有`记忆库/运行/产品功能/`或本轮审阅目录维护成果方案，用`soundlog_features.py products --spec 方案.json`发布。不只列提炼候选；会议直接给标题、概括、纪要、结论与方向、待办清单、开口项。交谈/事件按用途简要记录；无关插话不混进会议。内容明确时自主整理，不反复交用户确认。不要把会上的待办默认派给本人，未出现负责人/期限时不补造。提案不写成通过的决议。
 
-方案格式见`soundlog_memory/product_view.py`实际验证器：schemaVersion=1、reviewer、activities；每项id、kind(meeting/conversation/event)、date、title、summary、factIds；minutes/decisions/actions/openItems为text、factIds数组，可附有依据的owner、due。引用当日保留事实；actions仅引用事项材料。原文、文件偏移、声纹校准、哈希、筛选和运行状态保留在后台，主界面不呈现。标题是agent对场景的整理命名，不捏造正式会议名称、参会人或精确会议起止；页面时段由引用内容覆盖计算。旧成果方案需合并维护，不覆盖其他日期。语义歧义能略过就留后台原因，只把影响理解的未知简短写进成果。
+方案格式见`soundlog_memory/product_view.py`实际验证器：schemaVersion=1、reviewer、activities；每项id、kind(meeting/conversation/event)、date、title、summary、factIds；minutes/decisions/actions/openItems为text、factIds数组，可附有依据的owner、due。引用当日保留事实；actions仅引用事项材料。会议纪要采用**两步流程**：第一步在每日默认发布中只需按日期对当天各场会议给出简洁概括（`title/summary/minutes/decisions/actions/openItems`）并展示在成果页；第二步由用户在 Farm One Day 会议卡片上手动点击「梳理纪要」，针对具体某场会议触发 `skills/meeting-minutes/SKILL.md` 做深度六段式分析与 `.md` 导出。原文、文件偏移、声纹校准、哈希、筛选和运行状态保留在后台，主界面不呈现。标题是agent对场景的整理命名，不捏造正式会议名称、参会人或精确会议起止；页面时段由引用内容覆盖计算。旧成果方案需合并维护，不覆盖其他日期。语义歧义能略过就留后台原因，只把影响理解的未知简短写进成果。
 
 产品层已发布、对应页面API可读且原文绑定核对通过后，才将本轮称为完成；新成果不自动修改日历、发送消息或扩大正式记忆写入。
 

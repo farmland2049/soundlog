@@ -102,7 +102,7 @@ import SoundlogCore
                         if isMock {
                             let mockEngine = MockTranscriptionEngine(localeIdentifier: locale)
                             transcriptionCompleted = await IntegratedModuleExecutor.execute(module: "transcription", fingerprint: transcriptionFingerprint, artifactURL: rawArtifact, status: &status, statusURL: statusURL, encoder: encoder) {
-                                let outcomes = await TranscriptionRun(engine: mockEngine).process(files: [file], runDirectory: run, parameters: ["locale": locale], forceRerun: true)
+                                let outcomes = await TranscriptionRun(engine: mockEngine).process(files: [file], runDirectory: run, parameters: ["locale": locale], forceRerun: true, writeMarkdown: false)
                                 guard let result = outcomes.first, !result.failed else { throw TranscriptionError.io("Mock 转写管线失败；详情请查看同目录 status.json") }
                             }
                         } else {
@@ -110,7 +110,7 @@ import SoundlogCore
                             transcriptionCompleted = await IntegratedModuleExecutor.execute(module: "transcription", fingerprint: transcriptionFingerprint, artifactURL: rawArtifact, status: &status, statusURL: statusURL, encoder: encoder) {
                                 if #available(macOS 26.0, *) {
                                     let engine = AppleSpeechEngine(localeIdentifier: locale)
-                                    let outcomes = await TranscriptionRun(engine: engine).process(files: [file], runDirectory: run, parameters: ["locale": locale], forceRerun: true)
+                                    let outcomes = await TranscriptionRun(engine: engine).process(files: [file], runDirectory: run, parameters: ["locale": locale], forceRerun: true, writeMarkdown: false)
                                     guard let result = outcomes.first, !result.failed else { throw TranscriptionError.io("转写管线失败；详情请查看同目录 status.json") }
                                 } else { throw TranscriptionError.io("需要 macOS 26 或更高版本") }
                             }
@@ -170,7 +170,7 @@ import SoundlogCore
                         let alignmentArtifact = output.appendingPathComponent("speaker-aligned-transcript.json")
                         if status.modules["transcription"]?.state == "completed", status.modules["speakerDiarization"]?.state == "completed" {
                             let alignmentCompleted = await IntegratedModuleExecutor.execute(module: "speakerAlignment", fingerprint: alignmentFingerprint, artifactURL: alignmentArtifact, status: &status, statusURL: statusURL, encoder: encoder) {
-                                _ = try SpeakerTranscriptAlignmentPipeline().run(file: file, runDirectory: output)
+                                _ = try SpeakerTranscriptAlignmentPipeline().run(file: file, runDirectory: output, writeMarkdown: false)
                             }
                             if !alignmentCompleted { anyFailed = true }
                         } else {
@@ -266,14 +266,12 @@ import SoundlogCore
                         let candidatesURL = output.appendingPathComponent("speaker-aligned-transcript.json")
                         if let data = try? Data(contentsOf: candidatesURL),
                            let document = try? JSONDecoder().decode(SpeakerAlignedTranscriptDocument.self, from: data) {
-                            for ext in ["md", "txt"] {
-                                let url = output.appendingPathComponent("transcript-with-speaker-candidates.\(ext)")
-                                do {
-                                    let unifiedFingerprint = ResumeFingerprint(sourceSHA256: hash, engine: "unified-candidate-renderer-v1", parameters: ["format": ext])
-                                    try UnifiedOutput.writeTranscript(document, format: ext, to: url, status: &status, statusURL: statusURL, fingerprint: unifiedFingerprint, encoder: encoder)
-                                    artifactURLs["transcript-\(ext)"] = url
-                                } catch { anyFailed = true }
-                            }
+                            let url = output.appendingPathComponent("speaker-aligned-transcript.md")
+                            do {
+                                let fingerprint = ResumeFingerprint(sourceSHA256: hash, engine: "unified-candidate-renderer-v1", parameters: ["format": "md"])
+                                try UnifiedOutput.writeTranscript(document, format: "md", to: url, status: &status, statusURL: statusURL, fingerprint: fingerprint, encoder: encoder)
+                                artifactURLs["speaker-aligned-transcript.md"] = url
+                            } catch { anyFailed = true }
                         } else {
                             try? record("unifiedTranscript", "skipped", "没有可用候选对齐结果")
                             status.modules["unifiedTranscript"]?.execution = "skip"
@@ -292,9 +290,9 @@ import SoundlogCore
                             if FileManager.default.fileExists(atPath: url.path) { artifactURLs[name] = url }
                         }
                         if FileManager.default.fileExists(atPath: soundWindowsArtifact.path) { artifactURLs["sound-event-windows"] = soundWindowsArtifact }
-                        for name in ["speaker-aligned-transcript.md", "status.json"] {
-                            let url = output.appendingPathComponent(name)
-                            if FileManager.default.fileExists(atPath: url.path) { artifactURLs[name] = url }
+                        let transcriptionStatusURL = output.appendingPathComponent("status.json")
+                        if FileManager.default.fileExists(atPath: transcriptionStatusURL.path) {
+                            artifactURLs["status.json"] = transcriptionStatusURL
                         }
                         let coverageStarted = Date()
                         if let duration, let _ = try? UnifiedOutput.coverageReport(ranges: ranges, duration: duration) {

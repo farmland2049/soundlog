@@ -138,7 +138,7 @@ def copy_recording(root, item, seen):
     finally:temp.unlink(missing_ok=True)
 
 
-def collect(root, *, memo_directory=None, today=None, mounted_directories=None):
+def collect(root, *, memo_directory=None, today=None, mounted_directories=None, on_copy_start=None):
     root=Path(root);config=settings(root);today=today or datetime.now(ZoneInfo('Asia/Shanghai')).date()
     memo_directory=memo_directory or Path.home()/'Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings'
     jobs=[]
@@ -172,6 +172,8 @@ def collect(root, *, memo_directory=None, today=None, mounted_directories=None):
         if waiting:
             notes.extend({'source':source,'reason':'文件仍在写入，稍后再试'} for source in waiting)
             candidates=[]
+    if candidates and on_copy_start is not None:
+        on_copy_start()
     for item in candidates:
         try:outcomes.append({**item,**copy_recording(root,item,seen)})
         except RecordingNotReady as error:

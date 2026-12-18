@@ -1,15 +1,315 @@
 'use strict';
-const base=location.pathname.replace(/\/$/,''),out=document.querySelector('#content');
+const base=location.pathname.replace(/\/$/,'');
+let out=document.querySelector('#content');
 const names={quote:'念念不忘',choice:'抉择',wish:'愿望',all:'每日简报',timeline:'一日时间轴',health:'健康记录',meeting:'会议纪要',conversation:'交谈记录',event:'生活与事件',actions:'待办与跟进',knowledge:'学习与知识',writing:'创作素材',reviews:'跨天复盘',lookup:'成果搜索与问答'};
 const descriptions={quote:'一段录音里，值得留下的一句话。',choice:'回看有哪些选项、在意什么，以及后来如何权衡。',wish:'回看愿望的来由、下一步和后续进展。',all:'当天的工作进展、生活重点与健康记录。',timeline:'按首次记录时间回看当天活动。',health:'按日期整理本人健康记录与当天谈及的健康话题。',meeting:'会上的重点、下一步要做的事，以及还没解决的问题。',conversation:'聊过什么，留下了什么。',event:'生活中值得记住的片刻。',actions:'按会议与交谈整理的行动安排和待解决问题。',knowledge:'把听到的内容，变成可以再用的知识。',writing:'已有材料整理成的写作提纲。',reviews:'回看这段时间的重要内容。',lookup:'从已发布的每日记录、纪要和活动中回查。'};
+const flowOrder=[
+ {id:'timeline',group:'日记',num:'03'},
+ {id:'health',group:'日记',num:'04'},
+ {id:'quote',group:'日记',num:'05'},
+ {id:'meeting',group:'行动',num:'06'},
+ {id:'conversation',group:'行动',num:'07'},
+ {id:'event',group:'行动',num:'08'},
+ {id:'actions',group:'行动',num:'09'},
+ {id:'choice',group:'行动',num:'10'},
+ {id:'wish',group:'行动',num:'11'},
+ {id:'knowledge',group:'积累',num:'12'},
+ {id:'writing',group:'积累',num:'13'},
+ {id:'reviews',group:'积累',num:'14'},
+ {id:'lookup',group:'积累',num:'15'},
+];
 let data,view='all',dataLoaded=false;
+const sectionBodies=new Map([['all',document.querySelector('#content')]]);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const append=(p,...cs)=>{for(const c of cs)if(c)p.append(c);return p};
 const section=(title,rows)=>{if(!rows?.length)return null;const s=el('section',undefined,'section'),ul=el('ul');s.append(el('h3',title));for(const row of rows){const item=el('li',typeof row==='string'?row:row.text);if(view==='actions' && title==='行动安排')item.append(reminderControl(row.text));if(row.owner||row.due)item.append(el('span',[row.owner,row.due].filter(Boolean).join(' · '),'owner'));ul.append(item)}return append(s,ul)};
+function meetingTable(headers, rows) {
+ const wrap = el('div',undefined,'mm-table-wrap');
+ const table = el('table',undefined,'mm-table');
+ const thead = el('thead'), tr = el('tr');
+ for (const h of headers) tr.append(el('th',h));
+ thead.append(tr);
+ const tbody = el('tbody');
+ for (const cells of rows) {
+  const row = el('tr');
+  for (const cell of cells) {
+   const td = el('td');
+   if (cell instanceof Node) td.append(cell);
+   else td.textContent = cell ?? '—';
+   row.append(td);
+  }
+  tbody.append(row);
+ }
+ append(table,thead,tbody);
+ wrap.append(table);
+ return wrap;
+}
+const meetingRefineTimers = new Map();
+
+function triggerBrowserMdDownload(filename, content) {
+ try {
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.append(link);
+  link.click();
+  setTimeout(() => { link.remove(); URL.revokeObjectURL(url); }, 1000);
+ } catch {}
+}
+
+function pollMeetingRefine(date, activityId, statusEl, btnEl, isRefined) {
+ const key = date + '/' + activityId;
+ clearTimeout(meetingRefineTimers.get(key));
+ async function step() {
+  try {
+   const qs = new URLSearchParams({ date, activityId });
+   const response = await fetch(base + '/api/meeting-minutes/status?' + qs, { cache: 'no-store' });
+   const st = await response.json();
+   if (!response.ok) throw Error(st.error || '无法读取梳理状态');
+   if (st.running) {
+    btnEl.disabled = true;
+    btnEl.textContent = '梳理中…';
+    const elapsed = Number.isFinite(st.elapsedSeconds) ? '（已用 ' + formatSeconds(st.elapsedSeconds) + '）' : '';
+    statusEl.textContent = (st.currentAction || '正在按会议纪要技能分析逐字稿与同日资料…') + elapsed;
+    statusEl.className = 'mm-refine-status running';
+    meetingRefineTimers.set(key, setTimeout(step, 2000));
+    return;
+   }
+   meetingRefineTimers.delete(key);
+   btnEl.disabled = false;
+   btnEl.textContent = (st.hasRefined || isRefined) ? '重新梳理纪要' : '梳理纪要';
+   if (st.state === 'completed') {
+    statusEl.textContent = '已完成深度纪要梳理，正在刷新页面…';
+    statusEl.className = 'mm-refine-status';
+    void load();
+   } else if (st.state === 'cancelled') {
+    statusEl.textContent = '已手动中止，可重新梳理';
+    statusEl.className = 'mm-refine-status';
+   } else if (st.state === 'failed' || st.state === 'interrupted') {
+    statusEl.textContent = '梳理未完成：' + (st.error || '任务被中断，请重试');
+    statusEl.className = 'mm-refine-status error';
+   }
+  } catch (error) {
+   meetingRefineTimers.delete(key);
+   btnEl.disabled = false;
+   btnEl.textContent = isRefined ? '重新梳理纪要' : '梳理纪要';
+   statusEl.textContent = '读取梳理状态失败：' + error.message;
+   statusEl.className = 'mm-refine-status error';
+  }
+ }
+ void step();
+}
+
+function meetingActionBar(a) {
+ if (!a.id) return null;
+ const wrap = el('div', undefined, 'mm-action-wrap');
+ const bar = el('div', undefined, 'mm-action-bar');
+ const statusEl = el('p', '', 'mm-refine-status');
+ const isRefined = Boolean(a.structured);
+ const refineBtn = el('button', isRefined ? '重新梳理纪要' : '梳理纪要', 'mm-btn' + (isRefined ? '' : ' primary'));
+ refineBtn.type = 'button';
+ refineBtn.onclick = async () => {
+  refineBtn.disabled = true;
+  refineBtn.textContent = '正在启动…';
+  statusEl.textContent = '正在启动单场会议深度梳理…';
+  statusEl.className = 'mm-refine-status running';
+  try {
+   const response = await fetch(base + '/api/meeting-minutes/refine', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ date: a.date, activityId: a.id }),
+   });
+   const result = await response.json();
+   if (!response.ok) throw Error(result.error || '启动失败');
+   pollMeetingRefine(a.date, a.id, statusEl, refineBtn, isRefined);
+   openMonitor('meeting', { date: a.date, activityId: a.id });
+  } catch (error) {
+   refineBtn.disabled = false;
+   refineBtn.textContent = isRefined ? '重新梳理纪要' : '梳理纪要';
+   statusEl.textContent = '启动失败：' + error.message;
+   statusEl.className = 'mm-refine-status error';
+  }
+ };
+ const monitorBtn = el('button', '查看梳理监控', 'mm-btn');
+ monitorBtn.type = 'button';
+ monitorBtn.onclick = () => openMonitor('meeting', { date: a.date, activityId: a.id });
+ bar.append(refineBtn, monitorBtn);
+
+ if (isRefined) {
+  const exportBtn = el('button', '导出 .md', 'mm-btn primary');
+  exportBtn.type = 'button';
+  exportBtn.title = '直接保存到「工作管理 / 会议纪要」文件夹';
+  exportBtn.onclick = async () => {
+   exportBtn.disabled = true;
+   statusEl.textContent = '正在导出到「工作管理 / 会议纪要」…';
+   statusEl.className = 'mm-refine-status';
+   try {
+    const response = await fetch(base + '/api/meeting-minutes/export', {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify({ date: a.date, activityId: a.id, saveCopy: true }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || '导出失败');
+    if (result.savedPath) {
+     statusEl.textContent = result.conflictPreserved
+      ? '原文件含手动修改，已另存为 工作管理/会议纪要/' + result.filename
+      : '已保存到 工作管理/会议纪要/' + result.filename;
+     statusEl.title = result.savedPath;
+    } else {
+     triggerBrowserMdDownload(result.filename, result.markdown);
+     statusEl.textContent = '已导出 ' + result.filename;
+    }
+    statusEl.className = 'mm-refine-status';
+   } catch (error) {
+    statusEl.textContent = '导出失败：' + error.message;
+    statusEl.className = 'mm-refine-status error';
+   } finally {
+    exportBtn.disabled = false;
+   }
+  };
+
+  const copyBtn = el('button', '复制 Markdown', 'mm-btn');
+  copyBtn.type = 'button';
+  copyBtn.onclick = async () => {
+   copyBtn.disabled = true;
+   try {
+    const response = await fetch(base + '/api/meeting-minutes/export', {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify({ date: a.date, activityId: a.id, saveCopy: false }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || '读取 Markdown 失败');
+    if (navigator.clipboard?.writeText) {
+     await navigator.clipboard.writeText(result.markdown);
+     statusEl.textContent = '已复制 Markdown 内容到剪贴板。';
+    } else {
+     triggerBrowserMdDownload(result.filename, result.markdown);
+     statusEl.textContent = '当前环境不支持剪贴板，已转为下载 ' + result.filename;
+    }
+    statusEl.className = 'mm-refine-status';
+   } catch (error) {
+    statusEl.textContent = '复制失败：' + error.message;
+    statusEl.className = 'mm-refine-status error';
+   } finally {
+    copyBtn.disabled = false;
+   }
+  };
+  bar.append(exportBtn, copyBtn);
+ }
+
+ const st = a.refineStatus;
+ if (st?.running) {
+  refineBtn.disabled = true;
+  refineBtn.textContent = '梳理中…';
+  statusEl.textContent = st.currentAction || '正在按会议纪要技能分析…';
+  statusEl.className = 'mm-refine-status running';
+  pollMeetingRefine(a.date, a.id, statusEl, refineBtn, isRefined);
+ } else if (st?.state === 'cancelled') {
+  statusEl.textContent = '上次梳理已手动中止，可重新梳理';
+  statusEl.className = 'mm-refine-status';
+ } else if (st?.state === 'failed' || st?.state === 'interrupted') {
+  statusEl.textContent = '上次梳理未完成：' + (st.error || '任务已中断，可点击重试');
+  statusEl.className = 'mm-refine-status error';
+ } else if (a.refinedAt) {
+  statusEl.textContent = '已按会议纪要技能深度梳理 · ' + a.refinedAt.slice(0, 16).replace('T', ' ');
+ }
+
+ append(wrap, bar, statusEl);
+ return wrap;
+}
+
+function structuredMeetingCard(a, taskOnly=false) {
+ const card = el('article',undefined,'activity mm-card');
+ const meta = a.meta || {};
+ const status = meta.coverageStatus || '完整';
+ const headMeta = append(el('div',undefined,'meta'),el('span','会议','badge meeting'),el('span',meta.meetingTime || a.time));
+ if (meta.purpose) headMeta.append(el('span',meta.purpose,'mm-tag'));
+ if (a.refined) headMeta.append(el('span','已深度梳理','mm-tag refined'));
+ append(card,headMeta,el('h2',a.title));
+ if (!taskOnly) card.append(meetingActionBar(a));
+ if (!taskOnly && status !== '完整') {
+  const missing = (meta.missingRanges || []).join('、');
+  card.append(el('div','覆盖范围提示：当前状态为「'+status+'」，仅基于已获取部分'+(missing?'（缺失/存疑时段：'+missing+'）':'')+'。','mm-banner'));
+ }
+ if (!taskOnly) {
+  card.append(el('p',a.summary,'summary'));
+  const grid = el('dl',undefined,'mm-meta-grid');
+  const pairs = [
+   ['录音时段', meta.visibleRange || a.time],
+   ['提及人员', (meta.participants || []).length ? meta.participants.join('、') : '未明确提及'],
+   ['资料来源', meta.dataSource || '录音逐字稿'],
+   ['覆盖状态', status],
+  ];
+  for (const [k,v] of pairs) append(grid,append(el('div'),el('dt',k),el('dd',v)));
+  card.append(grid);
+  if (a.topics?.length) {
+   const sec = el('section',undefined,'section mm-section');
+   sec.append(el('h3','议题与决议'));
+   sec.append(meetingTable(['议题','结论 / 决议','分歧或未决','依据与来源'], a.topics.map(t=>[
+    t.topic,
+    t.decision,
+    t.disagreement,
+    [t.evidence, t.source && t.source!=='逐字稿' ? '来源：'+t.source : ''].filter(Boolean).join(' · ')
+   ])));
+   card.append(sec);
+  }
+ }
+ if (a.actions?.length) {
+  const sec = el('section',undefined,'section mm-section');
+  sec.append(el('h3','待办安排'));
+  sec.append(meetingTable(['事项','执行人','时限','依据 / 来源','状态'], a.actions.map(row=>{
+   const taskCell = el('div',undefined,'mm-task-cell');
+   taskCell.append(el('span',row.text));
+   if (view==='actions') taskCell.append(reminderControl(row.text));
+   const badge = el('span',row.status || '待确认','mm-status '+(row.status==='已明确'?'confirmed':'pending'));
+   const basis = [row.evidence, row.source && row.source!=='逐字稿' ? '来源：'+row.source : ''].filter(Boolean).join(' · ') || '—';
+   return [taskCell, row.owner || '未指定', row.due || '未明确', basis, badge];
+  })));
+  card.append(sec);
+ } else if (!taskOnly) {
+  card.append(append(el('section',undefined,'section mm-section'),el('h3','待办安排'),el('p','在当前录音范围内未识别到明确待办。','quiet')));
+ }
+ if (a.risks?.length) {
+  const sec = el('section',undefined,'section mm-section');
+  sec.append(el('h3','待确认与风险'));
+  sec.append(meetingTable(['事项','原因','建议动作'], a.risks.map(r=>[r.item, r.reason, r.suggestion])));
+  card.append(sec);
+ } else if (taskOnly && a.openItems?.length) {
+  card.append(section('尚未解决的问题',a.openItems));
+ }
+ if (!taskOnly && a.keyQuotes?.length) {
+  const detail = el('details',undefined,'minutes-detail mm-detail');
+  detail.open = view==='meeting' && format==='notes';
+  detail.append(el('summary','关键原话（'+a.keyQuotes.length+' 条 · 仅逐字稿正文）'));
+  const list = el('div',undefined,'mm-quotes');
+  for (const q of a.keyQuotes) {
+   const item = el('blockquote',undefined,'mm-quote');
+   append(item,el('p',q.quote),el('footer','['+(q.time||'--:--')+'] '+(q.speaker||'未识别说话人')+(q.note?' · 注：'+q.note:'')));
+   list.append(item);
+  }
+  detail.append(list);
+  card.append(detail);
+ }
+ if (!taskOnly && a.sourceNotes?.length) {
+  const detail = el('details',undefined,'minutes-detail mm-detail');
+  detail.open = view==='meeting' && format==='notes';
+  detail.append(el('summary','来源说明与覆盖边界'));
+  detail.append(meetingTable(['来源','读取状态','覆盖范围','可信层级'], a.sourceNotes.map(s=>[s.source, s.status, s.coverage, s.trustLevel])));
+  card.append(detail);
+ }
+ return card;
+}
 function activity(a, taskOnly=false) {
+ if (a.kind==='meeting' && a.structured) return structuredMeetingCard(a, taskOnly);
  const card = el('article',undefined,'activity');
  const label = {meeting:'会议',conversation:'交谈',event:'事件'}[a.kind];
  append(card,append(el('div',undefined,'meta'),el('span',label,'badge '+a.kind),el('span',a.time)),el('h2',a.title));
+ if (!taskOnly && a.kind==='meeting') card.append(meetingActionBar(a));
  if (!taskOnly) append(card,el('p',a.summary,'summary'),section('核心结论',a.decisions));
  const columns = el('div',undefined,'columns');
  append(columns,section('行动安排',a.actions),section('尚未解决的问题',a.openItems));
@@ -52,7 +352,7 @@ function refreshGarmin() {
   .catch(()=>{garminHealth ??= {state:'unreadable',days:{}}})
   .finally(()=>{
    garminRequest=null;
-   if (view==='all' || view==='health') render();
+   if (data) render();
   });
 }
 
@@ -237,8 +537,8 @@ function garminCard(day, query) {
 
 function syncDateOptions() {
  const select=document.querySelector('#date');
- const dates=new Set(data.days.map(day=>day.date));
- if (view==='health') for (const day of Object.keys(garminHealth?.days||{})) dates.add(day);
+ const dates=new Set([...data.days.map(day=>day.date),...(data.pendingAudioDates||[])]);
+ for (const day of Object.keys(garminHealth?.days||{})) dates.add(day);
  const previous=select.value;
  if (previous) dates.add(previous);
  const ordered=[...dates].sort().reverse();
@@ -267,7 +567,7 @@ function reportDay(day, query) {
    for (const kind of ['quote','choice','wish']) {
     if(!(data.readingCards||[]).some(card=>card.kind===kind && card.history.some(h=>h.date===day.date))) continue;
     const link=el('button',names[kind],'history-open');
-    link.onclick=()=>{document.querySelector('#date').value=day.date;location.hash=kind};
+    link.onclick=()=>{document.querySelector('#date').value=day.date;render();window.fod.scrollToView(kind,true)};
     links.append(link);
    }
    if (links.children.length) out.append(links);
@@ -307,15 +607,26 @@ function dayTimeline(day, query, compact, showDate) {
  out.append(panel);
 }
 
+function pendingAudioNotice(day) {
+ const box=el('article',undefined,'activity'), running=data.analysisDate===day;
+ append(box,el('h3',running?'正在补充整理 '+day:'录音已归档，成果待更新'),el('p','已补录的原文尚未纳入 '+day+' 的会议纪要等成果。','quiet'));
+ const raw=el('a','查看录音原文 ↗','history-open');
+ raw.href=base+'/debug/?date='+encodeURIComponent(day)+'#days';raw.target='_blank';raw.rel='noopener';box.append(raw);
+ const all=el('button','查看全部日期','history-open');all.onclick=()=>{document.querySelector('#date').value='';render()};box.append(all);
+ if(!running){const button=el('button','补发该日成果','history-open');button.onclick=()=>{requestedDailyDate=day;window.fod.settings('soundlog')};box.append(button)}
+ return box;
+}
 function appendDay(date,q){
  const rows=data.activities.filter(item=>item.date===date.date&&matches(item,q)&&
   (view==='actions'?(item.actions.length||item.openItems.length):item.kind===view));
  const personal=(data.personal||[]).filter(item=>item.date===date.date&&matches(item,q)&&
   (view==='conversation'?item.kind==='expression':view==='actions'&&item.kind!=='expression'));
+ const showStructured=view==='meeting'&&date.structuredMinutes&&(!q||rows.length);
  const showMinutes=view==='meeting'&&date.minutes&&(!q||rows.length);
- if(!rows.length&&!personal.length&&!showMinutes)return;
+ if(!rows.length&&!personal.length&&!showMinutes&&!showStructured)return;
  out.append(el('h2',date.date.replaceAll('-',' / '),'day-heading'));
- if(showMinutes)out.append(documentDetails('查看当天完整纪要及依据',date.minutes));
+ if(showStructured)out.append(documentDetails('查看正式六段式会议纪要',date.structuredMinutes));
+ if(showMinutes)out.append(documentDetails(showStructured?'查看底层讨论切片原文':'查看当天完整纪要及依据',date.minutes));
  for(const item of personal){
   const label={expression:'本人表达',commitment:'本人当时的承诺',request_to_me:'当时交给我的请求'}[item.kind];
   const card=append(el('article',undefined,'activity'),el('span',label,'badge'),el('p',item.summary,'summary'));
@@ -349,20 +660,55 @@ function showLegacyHistoryLink() {
  window.history.replaceState(null, '', '#all');
  document.querySelector('#fod-legacy-history').hidden = false;
 }
+
 let format='report';
 const formatPicker=document.querySelector('#reading-format');
-formatPicker.onchange=event=>{format=event.target.value;render()};
 let initialDate = new URLSearchParams(location.search).get('date');
-function render(){
- showLegacyHistoryLink();
- if(['#calendar','#worklog-month'].includes(location.hash))window.history.replaceState(null,'','#worklog');
- if(window.fod.syncView(location.hash.slice(1))||!data)return;
-view=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'all';document.querySelector('#title').textContent=names[view];document.querySelector('#description').textContent=descriptions[view];document.querySelector('#filters').hidden=['knowledge','writing','reviews','lookup'].includes(view);for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false')}out.replaceChildren();const date=document.querySelector('#date').value,q=document.querySelector('#search').value.trim();
- syncDateOptions();
- formatPicker.hidden=view!=='meeting';
+
+function ensureFlowSections() {
+ const host=document.querySelector('#fod-flow-sections');
+ if (!host || host.dataset.ready==='1') return;
+ host.dataset.ready='1';
+ for (const item of flowOrder) {
+  const sec=el('section',undefined,'fod-flow-section');
+  sec.id='section-'+item.id;
+  sec.dataset.sectionView=item.id;
+  const intro=el('div',undefined,'intro');
+  append(
+   intro,
+   el('p',item.group+' · '+item.num,'fod-chapter-kicker'),
+   el('h1',names[item.id]),
+   el('p',descriptions[item.id],'fod-section-desc'),
+  );
+  sec.append(intro);
+  if (item.id==='meeting' && formatPicker) {
+   formatPicker.hidden=false;
+   sec.append(formatPicker);
+  }
+  const body=el('div',undefined,'fod-section-body');
+  body.setAttribute('aria-live','polite');
+  sec.append(body);
+  host.append(sec);
+  sectionBodies.set(item.id,body);
+ }
+}
+
+function renderSingleView(targetView, date, q) {
+ const container=sectionBodies.get(targetView);
+ if (!container || !data) return;
+ view=targetView;
+ out=container;
+ if (targetView==='lookup') {
+  if (container.dataset.mounted==='1') return;
+  container.dataset.mounted='1';
+  container.replaceChildren();
+  showLookup();
+  return;
+ }
+ container.replaceChildren();
  if(['quote','choice','wish'].includes(view)){readingShelf(view,date,q);return}
- if(view==='lookup'){showLookup();return}
  if (['all','health','timeline'].includes(view)) {
+  if(view==='all' && date && data.pendingAudioDates?.includes(date))out.append(pendingAudioNotice(date));
   const days=new Map(data.days.map(day=>[day.date,day]));
   if (view==='health') {
    for (const day of Object.keys(garminHealth?.days||{})) if (!days.has(day)) days.set(day,{date:day});
@@ -378,12 +724,30 @@ view=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'all';do
  }
  if(['meeting','conversation','event','actions'].includes(view)){
   if(view==='actions')renderFollowups(date,q);
+  if(date && data.pendingAudioDates?.includes(date))out.append(pendingAudioNotice(date));
   for(const day of data.days)if(!date||day.date===date)appendDay(day,q);
  }
  else if(view==='knowledge'){const grid=el('div',undefined,'knowledge-grid');for(const k of data.knowledge){const c=append(el('article',undefined,'activity'),el('span',k.audience==='child'?'儿童学习':'成人学习与讨论','badge'),el('h2',k.title));for(const[key,label]of [['concepts','重点'],['methods','方法'],['examples','例子'],['questions','思考问题']])append(c,section(label,k[key]));if(k.sprouts?.length){const d=append(el('details'),el('summary','延伸思考'));append(d,section('可以继续想想',k.sprouts));c.append(d)}grid.append(c)}out.append(grid)}
  else if(view==='writing'){for(const w of data.writing){const c=append(el('article',undefined,'activity'),el('span','写作提纲','badge'),el('h2',w.title));for(const s of w.sections)append(c,section(s.title,s.texts));out.append(c)}}
  else if(view==='reviews'){for(const r of data.reviews.filter(x=>x.updated)){const c=append(el('article',undefined,'activity'),el('h2',r.start+' — '+r.end));for(const s of r.sections)append(c,section(s.title,[s.text]));if(r.missingDays.length)c.append(el('p','缺少记录的日期：'+r.missingDays.join('、'),'quiet'));out.append(c)}}
  if(!out.children.length||out.children.length===1&&!out.firstChild.children.length)out.replaceChildren(el('div','这组筛选下还没有记录。','empty'));
+}
+
+formatPicker.onchange=event=>{
+ format=event.target.value;
+ if (data) renderSingleView('meeting',document.querySelector('#date').value,document.querySelector('#search').value.trim());
+};
+
+function render(){
+ showLegacyHistoryLink();
+ if(['#calendar','#worklog-month'].includes(location.hash))window.history.replaceState(null,'','#worklog');
+ ensureFlowSections();
+ if(!data)return;
+ syncDateOptions();
+ const date=document.querySelector('#date').value,q=document.querySelector('#search').value.trim();
+ renderSingleView('all',date,q);
+ for (const item of flowOrder) renderSingleView(item.id,date,q);
+ window.fod.syncView(location.hash.slice(1));
 }
 let loadTicket = 0;
 let readingPending = false;
@@ -401,22 +765,26 @@ async function load() {
   for (const day of next.days) select.append(new Option(day.date,day.date));
   if (date && !next.days.some(day=>day.date===date)) select.append(new Option(date,date));
   select.value=date;
-  const keepLookup = dataLoaded && view==='lookup';
   data=next;
   dataLoaded=true;
   initialDate=null;
-  if (!keepLookup) render();
+  render();
   return true;
  } catch(error) {
   if (ticket===loadTicket && !dataLoaded)
-   out.replaceChildren(el('p','暂时无法打开记录：'+error.message,'empty'));
+   sectionBodies.get('all').replaceChildren(el('p','暂时无法打开记录：'+error.message,'empty'));
   return false;
  } finally {
   if (ticket===loadTicket) readingPending=false;
  }
 }
-for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>location.hash=b.dataset.view;
-window.addEventListener('hashchange',()=>{render();if(view==='health'||view==='all')refreshGarmin()});document.querySelector('#date').onchange=render;document.querySelector('#search').oninput=render;
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>window.fod.scrollToView(b.dataset.view,true);
+window.addEventListener('hashchange',()=>{
+ const target=location.hash.slice(1);
+ if (target==='top') { window.scrollTo({top:0,behavior:'smooth'}); return; }
+ window.fod.scrollToView(target || 'all', true);
+});
+document.querySelector('#date').onchange=render;document.querySelector('#search').oninput=render;
 
 const startRun=document.querySelector('#start-run'),runStatus=document.querySelector('#run-status');
 const pipelineProgress=document.querySelector('#pipeline-progress');
@@ -446,14 +814,15 @@ function progressFor(status, pipeline){
  const make=(step,percent,label,state)=>({step,total,percent,label,state});
  if(status.state==='completed')return make(3,100,'本机处理与按天归档完成','completed');
  if(status.state==='failed')return make(phase==='audio_failed'?2:1,25,'处理或归档未完成','failed');
- if(status.state==='waiting'||['waiting_for_mounted_audio','waiting_for_stable_files'].includes(status.resultState)){
-  return make(1,8,'等待录音写入完成','waiting');
- }
  if(status.state==='running'){
+  if(status.resultState==='importing_audio')return make(1,15,'校验并导入录音','running');
   if(phase==='archiving_audio')return make(3,80,'按天归档','running');
   if(phase==='processing_audio')return make(2,35,'转写、声音分析与原文对齐','running');
+  if(status.resultState==='waiting_for_mounted_audio')return make(1,8,'等待外部录音写入完成','waiting');
+  if(status.resultState==='waiting_for_stable_files')return make(1,8,'等待录音文件稳定','waiting');
   return make(1,8,'检查录音来源','running');
  }
+ if(status.state==='waiting')return make(1,8,'仍有待处理录音','waiting');
  return make(0,0,'等待开始','idle');
 }
 
@@ -467,14 +836,22 @@ async function checkRun(){
    await startProcessing('mount');
    return;
   }
+  const wasPublishing = Boolean(lastStatus?.publishMonitor?.running || lastStatus?.analysisDate);
+  const isPublishing = Boolean(s.publishMonitor?.running || s.analysisDate);
+  const wasRefining = Boolean(lastStatus?.meetingMonitor?.running);
+  const isRefining = Boolean(s.meetingMonitor?.running);
   if (lastStatus && (lastStatus.productsRevision!==s.productsRevision ||
-      (lastStatus.analysisDate && !s.analysisDate))) reloadPublished=true;
+      (wasPublishing && !isPublishing) || (wasRefining && !isRefining))) reloadPublished=true;
   lastStatus=s;
-  updateProgress(progressFor(s,{state:s.phase}));
-  runStatus.textContent=[s.message,s.analysisDate && ('正在分析 '+s.analysisDate+' 的成果…')].filter(Boolean).join(' · ');
+  if (s.publishMonitor) updatePublishPill(s.publishMonitor);
+  if (s.meetingMonitor) updateMeetingPill(s.meetingMonitor);
+  if (!publishMonitorPanel?.hidden && !monitorPollTimer && ((monitorMode==='publish' && isPublishing) || (monitorMode==='meeting' && isRefining))) scheduleMonitorPoll(200);
+  const progress=progressFor(s,{state:s.phase});
+  updateProgress(progress);
+  runStatus.textContent=[s.state==='running'?progress.label:s.message,s.analysisDate && ('正在分析 '+s.analysisDate+' 的成果…')].filter(Boolean).join(' · ');
   startRun.disabled=s.state==='running';
   startRun.textContent=startRun.disabled?'正在处理…':'开始处理录音';
-  if (!readingPending && (!dataLoaded || (reloadPublished && !s.analysisDate))) {
+  if (!readingPending && (!dataLoaded || (reloadPublished && !isPublishing))) {
    reloadPublished=false;
    void load().then(ok=>{if(ok===false)reloadPublished=true});
   }
@@ -497,7 +874,7 @@ async function startProcessing(trigger='manual'){
 }
 startRun.onclick=()=>startProcessing();
 document.querySelector('#refresh').onclick=()=>{void load();void checkRun();refreshGarmin()};
-render();
+ensureFlowSections();
 void load();
 void checkRun();
 refreshGarmin();
@@ -530,6 +907,8 @@ const cliScanStatus=document.querySelector('#daily-cli-scan-status');
 const cliScanResults=document.querySelector('#daily-cli-scan-results');
 const dailySave=dailyForm.querySelector('button[type="submit"]');
 const dailyRun=document.querySelector('#run-daily');
+const dailyDate=document.querySelector('#daily-target-date');
+let requestedDailyDate=null;
 const dailyStatus=document.querySelector('#daily-run-status');
 const dailyDetails=document.querySelector('#daily-run-details');
 const dailyFeedback=document.querySelector('#daily-settings-status');
@@ -561,7 +940,9 @@ function dailyControls() {
  const unavailable=!dailyCLI.value||dailyCLI.selectedOptions[0]?.disabled;
  for(const item of [dailyEnabled,dailyTime,dailyCLI])item.disabled=locked;
  dailySave.disabled=locked||!changed||(dailyEnabled.checked&&unavailable);
- dailyRun.disabled=locked||changed||unavailable;
+ dailyDate.disabled=dailyRunning||dailyUpdating;
+ dailyRun.disabled=locked||changed||unavailable||!dailyDate.value;
+ if(!dailyRunning)dailyRun.textContent=dailyDate.value?'发布 '+dailyDate.value+' 成果':'请选择发布日期';
  dailyChanges.hidden=!dailyReady||!changed;
  scanDailyCLIs.disabled=locked;
 }
@@ -588,13 +969,22 @@ function showDailyStatus(result, loadSettings) {
   dailySchedule.textContent=result.enabled?'已启用 · 每天 '+result.time+' · '+engine:'定时已关闭 · 手动发布使用 '+engine;
   setPublishingCLIOptions(result.cliOptions,savedDailyCLI);
  }
+ if(loadSettings || !dailyDate.value || requestedDailyDate){
+  const previous=requestedDailyDate||dailyDate.value||document.querySelector('#date').value||result.targetDate;
+  const dates=new Set([result.targetDate,...(result.availableDates||[]),...(data?.days||[]).map(d=>d.date),...(data?.pendingAudioDates||[])]);
+  if(previous && previous<=result.targetDate)dates.add(previous);
+  const available=[...dates].filter(d=>d && d<=result.targetDate).sort().reverse();
+  dailyDate.replaceChildren(...available.map(d=>new Option(d+(data?.pendingAudioDates?.includes(d)?'（待更新）':''),d)));
+  dailyDate.value=available.includes(previous)?previous:result.targetDate;
+  requestedDailyDate=null;
+ }
  dailyReady=true;
  dailyRunning=result.running;
  dailyControls();
  const last=result.lastRun;
  const details=[];
  if(result.running){
-  dailyStatus.textContent='正在发布 '+result.targetDate+' 的成果…';
+  dailyStatus.textContent='正在发布 '+(result.runningDate||result.lastRun?.date||result.targetDate)+' 的成果…';
  }else if(last){
   dailyStatus.textContent=last.date+' · '+(deliveryStates[last.state]||'已检查');
   if(last.checkedAt)details.push(last.checkedAt.slice(0,16).replace('T',' '));
@@ -613,7 +1003,7 @@ function showDailyStatus(result, loadSettings) {
  if(!result.running && last?.error)details.push(last.error);
  dailyDetails.textContent=details.join(' · ');
  dailyDetails.hidden=!details.length;
- dailyRun.textContent=result.running?'发布中…':'发布 '+result.targetDate+' 成果';
+ if(result.running)dailyRun.textContent='发布中…';
  dailyRetry.hidden=true;
  clearTimeout(dailyPoll);
  if(result.running&&settingsDialog.open)dailyPoll=setTimeout(()=>awaitDailyStatus(false),2500);
@@ -736,8 +1126,396 @@ async function scanPublishingCLIs(verify=false) {
  }finally{dailyScanning=false;dailyControls()}
 }
 scanDailyCLIs.onclick=()=>scanPublishingCLIs();
-dailyRun.onclick=()=>updateDaily({action:'run'},()=> '已提交发布。关闭窗口后任务继续运行。');
+dailyDate.onchange=dailyControls;
+dailyRun.onclick=async ()=>{await updateDaily({action:'run',date:dailyDate.value},()=> '已提交发布。关闭窗口后任务继续运行，可点击「查看实时终端监控」跟踪进展。');void checkRun();if(!publishMonitorPanel?.hidden)void pollPublishLive();};
 settingsDialog.addEventListener('close',()=>{dailyReadId++;clearTimeout(dailyPoll)});
+
+/* ── Soundlog Publishing & Meeting-Minutes Live Monitor ───────────────── */
+const publishPill = document.querySelector('#fod-publish-pill');
+const publishPillText = document.querySelector('#fod-publish-pill-text');
+const mmPill = document.querySelector('#fod-mm-pill');
+const mmPillText = document.querySelector('#fod-mm-pill-text');
+const publishMonitorPanel = document.querySelector('#fod-publish-monitor');
+const pmHeading = document.querySelector('#fod-pm-heading');
+const pmBadge = document.querySelector('#fod-pm-badge');
+const pmTabs = Array.from(document.querySelectorAll('[data-pm-mode]'));
+const pmJobPicker = document.querySelector('#fod-pm-job-picker');
+const pmTarget = document.querySelector('#fod-pm-target');
+const pmElapsed = document.querySelector('#fod-pm-elapsed');
+const pmHeartbeat = document.querySelector('#fod-pm-heartbeat');
+const pmStats = document.querySelector('#fod-pm-stats');
+const pmSteps = document.querySelector('#fod-pm-steps');
+const pmCurrent = document.querySelector('#fod-pm-current');
+const pmLog = document.querySelector('#fod-pm-log');
+const pmCancel = document.querySelector('#fod-pm-cancel');
+const pmKeyOnly = document.querySelector('#fod-pm-key-only');
+const pmRefresh = document.querySelector('#fod-pm-refresh');
+const pmClose = document.querySelector('#fod-pm-close');
+const dailyOpenMonitor = document.querySelector('#daily-open-monitor');
+
+const MONITOR_STEPS = {
+ publish: ['取材核对', '研读提炼', '生成成果', '归档核验'],
+ meeting: ['准备素材', '研读分析', '生成校验', '落盘完成'],
+};
+
+let monitorMode = 'publish';
+let meetingMonitorTarget = null;
+let publishLiveData = null;
+let publishLiveFetchedAt = 0;
+let meetingLiveData = null;
+let meetingLiveFetchedAt = 0;
+let monitorPollTimer = null;
+let monitorTickTimer = null;
+let monitorPollRequest = 0;
+
+function formatSeconds(sec) {
+ if (sec === null || sec === undefined || !Number.isFinite(sec)) return '—';
+ const s = Math.max(0, Math.floor(sec));
+ if (s < 60) return s + ' 秒';
+ const m = Math.floor(s / 60), r = s % 60;
+ if (m < 60) return m + ' 分 ' + String(r).padStart(2, '0') + ' 秒';
+ const h = Math.floor(m / 60);
+ return h + ' 小时 ' + String(m % 60).padStart(2, '0') + ' 分';
+}
+
+function computeHealth(info, extraSec = 0) {
+ if (!info) return { health: 'idle', label: '空闲', elapsed: null, idle: null };
+ const elapsed = Number.isFinite(info.elapsedSeconds) ? info.elapsedSeconds + (info.running ? extraSec : 0) : null;
+ const idle = Number.isFinite(info.idleSeconds) ? info.idleSeconds + (info.running ? extraSec : 0) : null;
+ if (!info.running) return { health: info.health || 'idle', label: info.healthLabel || '空闲', elapsed, idle };
+ if (idle !== null && idle >= 240) return { health: 'stalled', label: '疑似卡住', elapsed, idle };
+ if (idle !== null && idle >= 90) return { health: 'thinking', label: '等待响应', elapsed, idle };
+ return { health: 'active', label: '正常执行', elapsed, idle };
+}
+
+function updatePublishPill(info, extraSec = 0) {
+ if (!publishPill || !publishPillText || !info) return;
+ const { health, label, idle } = computeHealth(info, extraSec);
+ publishPill.dataset.health = health;
+ const shortDate = info.date ? info.date.slice(5) : '';
+ if (info.running) {
+  const stepTag = info.stageIndex ? ' · ' + info.stageIndex + '/4 ' + (info.stageLabel || '') : '';
+  const tail = health === 'stalled' ? ' · ' + formatSeconds(idle) + '无输出'
+   : health === 'thinking' ? ' · 等待响应 ' + formatSeconds(idle)
+   : (idle !== null ? ' · ' + formatSeconds(idle) + '前活跃' : '');
+  publishPillText.textContent = (health === 'stalled' ? '疑似卡住 ' : '发布中 ') + (shortDate || '') + stepTag + tail;
+ } else if (health === 'failed') {
+  publishPillText.textContent = (shortDate ? shortDate + ' ' : '') + label;
+ } else if (health === 'completed' && shortDate) {
+  publishPillText.textContent = shortDate + ' 已发布';
+ } else {
+  publishPillText.textContent = '发布监控';
+ }
+ publishPill.title = (info.date ? info.date + ' · ' : '') + label + (info.currentAction ? ' — ' + info.currentAction : '');
+}
+
+function updateMeetingPill(info, extraSec = 0) {
+ if (!mmPill || !mmPillText || !info) return;
+ const { health, label, idle } = computeHealth(info, extraSec);
+ mmPill.dataset.health = health;
+ const shortTitle = info.title ? (info.title.length > 8 ? info.title.slice(0, 8) + '…' : info.title) : '';
+ const shortDate = info.date ? info.date.slice(5) : '';
+ if (info.running) {
+  const stepTag = info.stageIndex ? ' · ' + info.stageIndex + '/4 ' + (info.stageLabel || '') : '';
+  const tail = health === 'stalled' ? ' · ' + formatSeconds(idle) + '无输出'
+   : health === 'thinking' ? ' · 等待响应 ' + formatSeconds(idle)
+   : (idle !== null ? ' · ' + formatSeconds(idle) + '前活跃' : '');
+  mmPillText.textContent = (health === 'stalled' ? '纪要卡住 ' : '梳理中 ') + (shortTitle || shortDate) + stepTag + tail;
+ } else if (health === 'failed') {
+  mmPillText.textContent = (shortTitle ? shortTitle + ' ' : '') + label;
+ } else if (health === 'completed' && (shortTitle || shortDate)) {
+  mmPillText.textContent = (shortTitle || shortDate) + ' 已梳理';
+ } else {
+  mmPillText.textContent = '纪要监控';
+ }
+ mmPill.title = [info.date, info.title, label].filter(Boolean).join(' · ') + (info.currentAction ? ' — ' + info.currentAction : '');
+}
+
+function syncMonitorChrome() {
+ if (!publishMonitorPanel) return;
+ publishMonitorPanel.dataset.mode = monitorMode;
+ if (pmHeading) pmHeading.textContent = monitorMode === 'meeting' ? '会议纪要梳理监控' : 'Soundlog 发布监控';
+ for (const tab of pmTabs) {
+  const active = tab.dataset.pmMode === monitorMode;
+  tab.classList.toggle('active', active);
+  tab.setAttribute('aria-selected', String(active));
+ }
+ const labels = MONITOR_STEPS[monitorMode] || MONITOR_STEPS.publish;
+ if (pmSteps) {
+  for (const li of pmSteps.querySelectorAll('li')) {
+   const idx = Number(li.dataset.step) - 1;
+   const em = li.querySelector('em');
+   if (em && labels[idx]) em.textContent = labels[idx];
+  }
+ }
+ if (pmJobPicker) pmJobPicker.hidden = monitorMode !== 'meeting' || pmJobPicker.options.length === 0;
+ if (pmCancel) pmCancel.hidden = !(monitorMode === 'meeting' && meetingLiveData?.running);
+ const open = !publishMonitorPanel.hidden;
+ publishPill?.setAttribute('aria-expanded', String(open && monitorMode === 'publish'));
+ mmPill?.setAttribute('aria-expanded', String(open && monitorMode === 'meeting'));
+}
+
+function syncMeetingJobPicker(live) {
+ if (!pmJobPicker) return;
+ const jobs = live?.recentJobs || [];
+ if (!jobs.length) {
+  pmJobPicker.replaceChildren();
+  pmJobPicker.hidden = true;
+  return;
+ }
+ const currentKey = (live.date && live.activityId) ? live.date + '|' + live.activityId : '';
+ const frag = document.createDocumentFragment();
+ for (const job of jobs) {
+  const key = job.date + '|' + job.activityId;
+  const statusTag = job.running ? '（梳理中）'
+   : job.state === 'cancelled' ? '（已中止）'
+   : job.state === 'failed' || job.state === 'interrupted' ? '（异常）'
+   : job.state === 'completed' ? '（已完成）' : '';
+  const label = (job.date ? job.date.slice(5) + ' · ' : '') + (job.title || job.activityId) + statusTag;
+  frag.append(new Option(label, key));
+ }
+ pmJobPicker.replaceChildren(frag);
+ if (currentKey && Array.from(pmJobPicker.options).some(opt => opt.value === currentKey)) {
+  pmJobPicker.value = currentKey;
+ }
+ pmJobPicker.hidden = monitorMode !== 'meeting';
+}
+
+function renderMonitorEvents(events, mode) {
+ if (!pmLog) return;
+ const keyOnly = Boolean(pmKeyOnly?.checked);
+ const rows = (events || []).filter(item => !keyOnly || item.key || item.isError || item.pending);
+ const nearBottom = pmLog.scrollHeight - pmLog.scrollTop - pmLog.clientHeight < 36;
+ if (!rows.length) {
+  const emptyText = keyOnly
+   ? '暂无关键步骤日志，可取消勾选查看全部终端事件。'
+   : (mode === 'meeting' ? '暂无会议纪要梳理终端日志。' : '暂无发布终端日志。');
+  pmLog.replaceChildren(el('div', emptyText, 'fod-pm-empty'));
+  return;
+ }
+ const frag = document.createDocumentFragment();
+ for (const item of rows) {
+  const cls = 'fod-pm-row' + (item.isError ? ' error' : item.pending ? ' pending' : item.kind === 'result' ? ' result' : '');
+  const row = el('div', undefined, cls);
+  const durText = item.pending ? '执行中…' : (Number.isFinite(item.durationMs) ? (item.durationMs >= 1000 ? (item.durationMs / 1000).toFixed(1) + 's' : item.durationMs + 'ms') : '');
+  append(
+   row,
+   el('span', item.time || '--:--:--', 'fod-pm-time'),
+   el('span', item.label || item.kind || '', 'fod-pm-kind'),
+   el('span', item.detail || '', 'fod-pm-detail'),
+   el('span', durText, 'fod-pm-dur'),
+  );
+  frag.append(row);
+ }
+ pmLog.replaceChildren(frag);
+ if (nearBottom) pmLog.scrollTop = pmLog.scrollHeight;
+}
+
+function renderMonitorPanel(mode, live, extraSec = 0) {
+ if (!publishMonitorPanel || !live || mode !== monitorMode) return;
+ const { health, label, elapsed, idle } = computeHealth(live, extraSec);
+ publishMonitorPanel.dataset.health = health;
+ pmBadge.textContent = label;
+ if (pmCancel) {
+  pmCancel.hidden = !(mode === 'meeting' && live.running);
+  if (!live.running) { pmCancel.disabled = false; pmCancel.textContent = '中止梳理'; }
+ }
+ const engineTag = live.engine ? ' · ' + live.engine : '';
+ const pidTag = live.running && live.pid ? ' · PID ' + live.pid : '';
+ if (mode === 'meeting') {
+  const meetingName = live.title || live.activityId || '暂无任务';
+  const datePart = live.date ? '（' + live.date + '）' : '';
+  pmTarget.textContent = '会议：' + meetingName + datePart + engineTag + pidTag;
+ } else {
+  pmTarget.textContent = '日期：' + (live.date || '—') + engineTag + pidTag;
+ }
+ pmElapsed.textContent = '已耗时：' + formatSeconds(elapsed);
+ pmHeartbeat.textContent = live.running
+  ? '最近输出：' + (idle === 0 ? '刚刚' : formatSeconds(idle) + '前')
+  : '最后更新：' + (live.lastActivityAt || (live.checkedAt ? live.checkedAt.slice(11, 16) : '—'));
+ pmStats.textContent = '调用：' + (live.toolCalls || 0) + (live.errorCount ? ' · 报错 ' + live.errorCount : '');
+ const stepIndex = live.stage === 'done' ? 5 : (live.stageIndex || 0);
+ for (const li of pmSteps.querySelectorAll('li')) {
+  const n = Number(li.dataset.step);
+  li.classList.toggle('done', n < stepIndex || (!live.running && health === 'completed'));
+  li.classList.toggle('active', live.running && n === stepIndex);
+ }
+ if (health === 'stalled') {
+  pmCurrent.textContent = '⚠ 已超过 ' + formatSeconds(idle) + ' 无新终端输出，可能卡在模型响应或外部命令。当前步骤：' + (live.currentAction || live.stageLabel);
+ } else if (live.currentAction) {
+  pmCurrent.textContent = live.currentAction;
+ } else if (mode === 'meeting') {
+  pmCurrent.textContent = live.running ? '正在执行 ' + (live.stageLabel || '纪要梳理') + '…' : '暂无进行中的会议纪要梳理任务。';
+ } else {
+  pmCurrent.textContent = live.running ? '正在执行 ' + (live.stageLabel || '发布任务') + '…' : '最近一次发布已结束，暂无进行中的任务。';
+ }
+ if (mode === 'meeting' && extraSec === 0) syncMeetingJobPicker(live);
+ if (extraSec === 0) renderMonitorEvents(live.events, mode);
+}
+
+function scheduleMonitorPoll(delay) {
+ clearTimeout(monitorPollTimer);
+ monitorPollTimer = setTimeout(() => void pollActiveMonitor(), delay);
+}
+
+function ensureMonitorTicker() {
+ if (monitorTickTimer) return;
+ monitorTickTimer = setInterval(() => {
+  const pubRunning = Boolean(publishLiveData?.running);
+  const mmRunning = Boolean(meetingLiveData?.running);
+  if (!pubRunning && !mmRunning) {
+   clearInterval(monitorTickTimer);
+   monitorTickTimer = null;
+   return;
+  }
+  if (pubRunning) {
+   const extra = Math.floor((Date.now() - publishLiveFetchedAt) / 1000);
+   updatePublishPill(publishLiveData, extra);
+   if (!publishMonitorPanel.hidden && monitorMode === 'publish') renderMonitorPanel('publish', publishLiveData, extra);
+  }
+  if (mmRunning) {
+   const extra = Math.floor((Date.now() - meetingLiveFetchedAt) / 1000);
+   updateMeetingPill(meetingLiveData, extra);
+   if (!publishMonitorPanel.hidden && monitorMode === 'meeting') renderMonitorPanel('meeting', meetingLiveData, extra);
+  }
+ }, 1000);
+}
+
+async function pollActiveMonitor() {
+ const reqId = ++monitorPollRequest;
+ const mode = monitorMode;
+ clearTimeout(monitorPollTimer);
+ monitorPollTimer = null;
+ try {
+  let url = base + '/api/daily-publishing/live';
+  if (mode === 'meeting') {
+   const qs = new URLSearchParams();
+   if (meetingMonitorTarget?.date) qs.set('date', meetingMonitorTarget.date);
+   if (meetingMonitorTarget?.activityId) qs.set('activityId', meetingMonitorTarget.activityId);
+   url = base + '/api/meeting-minutes/live' + (qs.toString() ? '?' + qs.toString() : '');
+  }
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw Error('无法读取实时监控');
+  const live = await response.json();
+  if (reqId !== monitorPollRequest || mode !== monitorMode) return;
+  if (mode === 'meeting') {
+   const finished = Boolean(meetingLiveData?.running && !live.running);
+   meetingLiveData = live;
+   meetingLiveFetchedAt = Date.now();
+   if (live.date && live.activityId) meetingMonitorTarget = { date: live.date, activityId: live.activityId };
+   updateMeetingPill(live, 0);
+   renderMonitorPanel('meeting', live, 0);
+   if (live.running) ensureMonitorTicker();
+   if (finished) {
+    void checkRun();
+    void load();
+   }
+   if (!publishMonitorPanel.hidden || live.running) {
+    scheduleMonitorPoll(live.running ? 2000 : 6000);
+   }
+  } else {
+   const finished = Boolean(publishLiveData?.running && !live.running);
+   publishLiveData = live;
+   publishLiveFetchedAt = Date.now();
+   updatePublishPill(live, 0);
+   renderMonitorPanel('publish', live, 0);
+   if (live.running) ensureMonitorTicker();
+   if (finished) {
+    void checkRun();
+    void load();
+   }
+   if (!publishMonitorPanel.hidden || live.running) {
+    scheduleMonitorPoll(live.running ? 2000 : 6000);
+   }
+  }
+ } catch {
+  if (reqId === monitorPollRequest && !publishMonitorPanel.hidden) {
+   pmCurrent.textContent = mode === 'meeting' ? '暂时无法读取会议纪要梳理监控，稍后自动重试…' : '暂时无法读取发布监控，稍后自动重试…';
+   scheduleMonitorPoll(4000);
+  }
+ }
+}
+
+function pollPublishLive() {
+ if (monitorMode === 'publish') return pollActiveMonitor();
+}
+
+function openMonitor(mode, target = null) {
+ if (!publishMonitorPanel) return;
+ monitorMode = mode;
+ if (mode === 'meeting' && target) meetingMonitorTarget = target;
+ publishMonitorPanel.hidden = false;
+ syncMonitorChrome();
+ const cached = mode === 'meeting' ? meetingLiveData : publishLiveData;
+ if (cached && (mode !== 'meeting' || !target || (cached.date === target.date && cached.activityId === target.activityId))) {
+  renderMonitorPanel(mode, cached, 0);
+ }
+ void pollActiveMonitor();
+}
+
+function closeMonitor() {
+ if (!publishMonitorPanel) return;
+ publishMonitorPanel.hidden = true;
+ syncMonitorChrome();
+ const activeData = monitorMode === 'meeting' ? meetingLiveData : publishLiveData;
+ if (!activeData?.running) {
+  clearTimeout(monitorPollTimer);
+  monitorPollTimer = null;
+ }
+}
+
+publishPill?.addEventListener('click', () => {
+ if (!publishMonitorPanel.hidden && monitorMode === 'publish') closeMonitor();
+ else openMonitor('publish');
+});
+mmPill?.addEventListener('click', () => {
+ if (!publishMonitorPanel.hidden && monitorMode === 'meeting') closeMonitor();
+ else openMonitor('meeting');
+});
+for (const tab of pmTabs) {
+ tab.addEventListener('click', () => {
+  const nextMode = tab.dataset.pmMode;
+  if (nextMode && nextMode !== monitorMode) openMonitor(nextMode);
+ });
+}
+pmJobPicker?.addEventListener('change', () => {
+ const [date, activityId] = (pmJobPicker.value || '').split('|');
+ if (date && activityId) {
+  meetingMonitorTarget = { date, activityId };
+  void pollActiveMonitor();
+ }
+});
+pmCancel?.addEventListener('click', async () => {
+ const target = meetingMonitorTarget || (meetingLiveData?.date && meetingLiveData?.activityId ? { date: meetingLiveData.date, activityId: meetingLiveData.activityId } : null);
+ if (!target) return;
+ pmCancel.disabled = true;
+ pmCancel.textContent = '中止中…';
+ try {
+  const response = await fetch(base + '/api/meeting-minutes/cancel', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify(target),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || '中止失败');
+  await pollActiveMonitor();
+  void checkRun();
+ } catch (error) {
+  pmCurrent.textContent = '中止失败：' + error.message;
+  pmCancel.disabled = false;
+  pmCancel.textContent = '中止梳理';
+ }
+});
+pmClose?.addEventListener('click', () => closeMonitor());
+pmRefresh?.addEventListener('click', () => void pollActiveMonitor());
+pmKeyOnly?.addEventListener('change', () => {
+ const activeData = monitorMode === 'meeting' ? meetingLiveData : publishLiveData;
+ if (activeData) renderMonitorEvents(activeData.events, monitorMode);
+});
+dailyOpenMonitor?.addEventListener('click', () => {
+ if (settingsDialog.open) settingsDialog.close();
+ openMonitor('publish');
+});
 
 function showLookup() {
  const form = el('form', undefined, 'activity lookup-form');

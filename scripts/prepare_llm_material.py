@@ -43,8 +43,9 @@ def main():
     manifest_path = os.path.join(run_output_dir, "run-manifest.json")
     sound_events_path = os.path.join(run_output_dir, "sound-events.json")
     speaker_timeline_path = os.path.join(run_output_dir, "speaker-timeline.json")
-    transcript_md_path = os.path.join(run_output_dir, "transcript-with-speaker-candidates.md")
-    transcript_txt_path = os.path.join(run_output_dir, "transcript-with-speaker-candidates.txt")
+    transcript_md_path = os.path.join(run_output_dir, "speaker-aligned-transcript.md")
+    if not os.path.isfile(transcript_md_path):
+        transcript_md_path = os.path.join(run_output_dir, "transcript-with-speaker-candidates.md")
 
     manifest = {}
     if os.path.exists(manifest_path):
@@ -81,12 +82,6 @@ def main():
             shutil.copy2(transcript_md_path, os.path.join(target_dir, "对话逐字稿_带说话人候选.md"))
         except Exception as e:
             print(f"[警告] 读取 transcript_md 失败: {e}")
-
-    if os.path.exists(transcript_txt_path):
-        try:
-            shutil.copy2(transcript_txt_path, os.path.join(target_dir, "对话逐字稿_带说话人候选.txt"))
-        except Exception as e:
-            pass
 
     # 统计声音事件
     events = sound_events_data.get("events", [])

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 # Loopback health checks must not pass through system HTTP proxies.
 local_urlopen = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+WORKBENCH_VERSION = 10
 
 
 def root_key(root):
@@ -31,6 +32,14 @@ def healthy(config, root, minimum_version=0):
     except (OSError,ValueError,KeyError):return False
 
 
+def existing_run_active(config):
+    try:
+        with local_urlopen(config['url']+'api/run-status', timeout=3) as response:
+            return json.load(response).get('state') == 'running'
+    except (OSError, ValueError):
+        return True
+
+
 def launch(root, open_browser=True):
     root=Path(root).resolve();home=root/'记忆库/运行/自动管线';home.mkdir(parents=True,exist_ok=True)
     with (home/'launcher.lock').open('a') as lock:
@@ -39,7 +48,8 @@ def launch(root, open_browser=True):
         if path.exists():
             try:config=json.loads(path.read_text())
             except (OSError,ValueError):pass
-        if not healthy(config,root,minimum_version=5):
+        if not healthy(config,root,minimum_version=WORKBENCH_VERSION) and not (
+                healthy(config,root) and existing_run_active(config)):
             # Never terminate an unknown process just because a PID or port was recorded.
             with (home/'workbench.log').open('a') as log:
                 process=subprocess.Popen([sys.executable,str(root/'scripts/soundlog_hub.py'),'--root',str(root)],cwd=root,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
@@ -47,7 +57,7 @@ def launch(root, open_browser=True):
                 if process.poll() is not None:raise RuntimeError('工作台启动失败，请查看记忆库/运行/自动管线/workbench.log')
                 try:config=json.loads(path.read_text())
                 except (OSError,ValueError):config={}
-                if healthy(config,root,minimum_version=5):break
+                if healthy(config,root,minimum_version=WORKBENCH_VERSION):break
                 time.sleep(.1)
             else:raise RuntimeError('工作台未在10秒内就绪，请查看workbench.log；再次启动将核对已有服务')
         if open_browser:

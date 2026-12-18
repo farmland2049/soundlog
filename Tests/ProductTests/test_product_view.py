@@ -62,6 +62,22 @@ class ProductViewTests(unittest.TestCase):
    marker.unlink()
    with self.assertRaises(ValueError):reading_results(self.p)
 
+ def test_pending_audio_is_not_mistaken_for_empty_meetings(self):
+  from soundlog_daily_runner import reading_results
+  from soundlog_memory.store import write_json
+  day=self.f['date']
+  late='2026-11-10'
+  state=self.p.state()
+  state['basicMemoryDayHashes']={day:'old-input'}
+  self.p.save(state)
+  write_json(self.p.home/'same-day-sources/old-input.json',{'audio':{'state':'no_entries'}})
+  write_json(self.p.audio_archive/'latest.json',{'days':{day:{'path':day+'/test.json'},late:{'path':late+'/test.json'}}})
+  result=reading_results(self.p)
+  self.assertEqual(result['pendingAudioDates'],[late,day])
+  # A new input receipt includes audio, so old warning disappears.
+  write_json(self.p.home/'same-day-sources/old-input.json',{'audio':{'state':'available','fingerprint':'new'}})
+  self.assertEqual(reading_results(self.p)['pendingAudioDates'],[late])
+
  def test_quote_card_requires_exact_excerpt_and_current_delivery(self):
   from soundlog_memory import reading_cards
   day=self.f['date']

@@ -18,6 +18,24 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
+PRUNED_WINDOW_MARKER = 'sound-event-windows.pruned.json'
+
+
+def pruned_window_record(directory):
+    """Return the recorded hash of a window sidecar removed after archiving, or None."""
+    path = Path(directory) / PRUNED_WINDOW_MARKER
+    try:
+        doc = read_json(path)
+        name, sha = doc['file'], doc['sha256']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        return None
+    if not isinstance(sha, str) or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
+        return None
+    return {'file': name, 'sha256': sha, 'bytes': doc.get('bytes'), 'path': path}
+
+
 def timestamp(value):
     dt = datetime.fromisoformat(value)
     if dt.tzinfo is not None:
@@ -101,7 +119,9 @@ def scan_artifacts(runs, *, directories=None):
                 if not isinstance(sidecar, str) or Path(sidecar).name != sidecar:
                     raise ValueError('声学窗口文件名必须是同目录文件')
                 if not (path.parent / sidecar).is_file():
-                    warnings.append({'artifact': str(path.parent / sidecar), 'error': '原始声学窗口文件缺失'})
+                    record = pruned_window_record(path.parent)
+                    if not record or record['file'] != sidecar:
+                        warnings.append({'artifact': str(path.parent / sidecar), 'error': '原始声学窗口文件缺失'})
             key = (doc['sourceSHA256'], origin)
             rank = (path.stat().st_mtime_ns, str(path))
             if key not in acoustic or rank > acoustic[key][0]:

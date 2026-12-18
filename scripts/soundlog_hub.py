@@ -10,7 +10,8 @@ import subprocess
 import threading
 import time
 import soundlog_daily_runner as daily_runner
-from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, mount_trigger, product_view, question_runner, workbench_view
+from launch_soundlog import WORKBENCH_VERSION
+from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, meeting_refiner, mount_trigger, product_view, question_runner, workbench_view
 from soundlog_memory.fod_worklog import WorkLogWorkbench
 from soundlog_memory.store import write_json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,23 +29,48 @@ def markdown_html(text):
  import html
  def inline(line):
   escaped=html.escape(line)
+  escaped=re.sub(r'`([^`]+)`',r'<code>\1</code>',escaped)
+  escaped=re.sub(r'\*\*([^*]+)\*\*',r'<strong>\1</strong>',escaped)
   def link(m):
    target=html.unescape(m.group(2))
    if target.startswith('/') or ':' in target or target.startswith('\\'):return m.group(0)
    return '<a href="'+html.escape(target,quote=True)+'">'+m.group(1)+'</a>'
   return re.sub(r'\[([^\]]+)\]\(([^)]+)\)',link,escaped)
- lines=[];code=False
- for line in text.splitlines():
+ def is_table_sep(line):
+  cells=[c.strip() for c in line.strip().strip('|').split('|')]
+  return bool(cells) and all(re.fullmatch(r':?-{3,}:?',c) for c in cells)
+ lines=[];raw_lines=text.splitlines();code=False;i=0
+ while i<len(raw_lines):
+  line=raw_lines[i]
   if line.startswith('```'):
-   lines.append('</pre>' if code else '<pre>');code=not code;continue
-  if code:lines.append(html.escape(line));continue
+   lines.append('</pre>' if code else '<pre>');code=not code;i+=1;continue
+  if code:lines.append(html.escape(line));i+=1;continue
   anchor=re.fullmatch(r'<a id="([a-zA-Z0-9_-]+)"></a>',line)
-  if anchor:lines.append('<a id="'+anchor[1]+'"></a>');continue
+  if anchor:lines.append('<a id="'+anchor[1]+'"></a>');i+=1;continue
   heading=re.match(r'^(#{1,6}) (.*)',line)
-  if heading:lines.append('<h'+str(len(heading[1]))+'>'+inline(heading[2])+'</h'+str(len(heading[1]))+'>')
-  else:lines.append('<p>'+inline(line)+'</p>')
+  if heading:lines.append('<h'+str(len(heading[1]))+'>'+inline(heading[2])+'</h'+str(len(heading[1]))+'>');i+=1;continue
+  if line.strip().startswith('|') and i+1<len(raw_lines) and is_table_sep(raw_lines[i+1]):
+   headers=[inline(c.strip()) for c in line.strip().strip('|').split('|')]
+   table=['<table><thead><tr>'+''.join(f'<th>{h}</th>' for h in headers)+'</tr></thead><tbody>']
+   i+=2
+   while i<len(raw_lines) and raw_lines[i].strip().startswith('|'):
+    cells=[inline(c.strip()) for c in raw_lines[i].strip().strip('|').split('|')]
+    table.append('<tr>'+''.join(f'<td>{c}</td>' for c in cells)+'</tr>')
+    i+=1
+   table.append('</tbody></table>')
+   lines.append(''.join(table));continue
+  if line.startswith('> '):
+   lines.append('<blockquote>'+inline(line[2:])+'</blockquote>');i+=1;continue
+  if line.startswith('- '):
+   items=[]
+   while i<len(raw_lines) and raw_lines[i].startswith('- '):
+    items.append('<li>'+inline(raw_lines[i][2:])+'</li>');i+=1
+   lines.append('<ul>'+''.join(items)+'</ul>');continue
+  if line.strip():lines.append('<p>'+inline(line)+'</p>')
+  i+=1
  if code:lines.append('</pre>')
- return '<!doctype html><meta charset="utf-8"><style>body{font:17px/1.65 system-ui;max-width:1000px;margin:32px auto;padding:20px}pre{white-space:pre-wrap}a{color:#285d48}</style>'+''.join(lines)
+ style='body{font:16px/1.65 system-ui;max-width:1000px;margin:28px auto;padding:18px;color:#242836;background:#fffdf8}pre{white-space:pre-wrap}a{color:#285d48}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}th,td{border:1px solid #e2d9ca;padding:8px 10px;text-align:left;vertical-align:top}th{background:#f3ede2;color:#171f35}blockquote{margin:10px 0;padding:8px 14px;border-left:3px solid #b46245;background:#faf5eb;color:#3a3d49}code{background:#f1ece2;padding:1px 5px;border-radius:4px;font-size:13px}'
+ return '<!doctype html><meta charset="utf-8"><style>'+style+'</style>'+''.join(lines)
 
 
 
@@ -59,7 +85,10 @@ def handler(root,token):
  question_worker=False
  daily_control_lock=threading.Lock()
  cli_probe_lock=threading.Lock()
+ meeting_refine_lock=threading.Lock()
+ meeting_refine_active=set()
  manual_daily=None
+ manual_daily_date=None
  stop=threading.Event()
  last_access=time.monotonic()
 
@@ -104,7 +133,33 @@ def handler(root,token):
   result=daily_runner.schedule_view(pipeline)
   if manual_daily is not None and manual_daily.poll() is None:
    result['running']=True
+   result['runningDate']=manual_daily_date or result.get('targetDate')
   return result
+
+ def start_meeting_refine(date, activity_id):
+  meeting_refiner._validate_target(date, activity_id)
+  meeting_refiner._find_meeting_spec(pipeline, date, activity_id)
+  key=(date, activity_id)
+  with meeting_refine_lock:
+   current=meeting_refiner.status_view(pipeline, date, activity_id)
+   if key in meeting_refine_active or current.get('running'):
+    return {**current, 'running':True, 'alreadyRunning':True}
+   meeting_refine_active.add(key)
+  def run_refine():
+   try:
+    meeting_refiner.refine_sync(pipeline, date, activity_id)
+   except Exception:
+    pass
+   finally:
+    with meeting_refine_lock:
+     meeting_refine_active.discard(key)
+  try:
+   threading.Thread(target=run_refine, daemon=True).start()
+  except RuntimeError:
+   with meeting_refine_lock:
+    meeting_refine_active.discard(key)
+   raise
+  return {**current, 'state':'running', 'running':True, 'error':None, 'currentAction':'正在启动会议纪要深度梳理…'}
 
  def pending_wakes():
   folder=pipeline.home/'mount-wakes'
@@ -148,6 +203,9 @@ def handler(root,token):
   def record(**status):
    write_json(receipt,{'trigger':trigger,'runId':run_id,**status})
 
+  def importing():
+   record(state='running',resultState='importing_audio')
+
   def run():
    try:
     record(state='running')
@@ -156,19 +214,20 @@ def handler(root,token):
     from soundlog_memory.audio_sources import collect
     if mounted is None:
      with pipeline.lock():
-      collect(root)
+      collect(root,on_copy_start=importing)
     else:
      while True:
       with pipeline.lock():
        active=mount_trigger.mounted_sources(root)
        directories=[path for path,identity in mounted.items() if active.get(path)==identity]
-       imports=collect(root,mounted_directories=directories) if directories else {}
+       imports=collect(root,mounted_directories=directories,on_copy_start=importing) if directories else {}
       if not imports.get('waiting'):
        break
       record(state='running',resultState='waiting_for_mounted_audio')
       if stop.wait(10):
        return
     while True:
+     record(state='running')
      result=pipeline.start()
      if result['state']!='waiting_for_stable_files':
       break
@@ -202,11 +261,13 @@ def handler(root,token):
     nonlocal last_access
     last_access=time.monotonic()
    return True
-  def reply(self,code,data,kind='application/json; charset=utf-8'):
+  def reply(self,code,data,kind='application/json; charset=utf-8',extra_headers=None):
    body=data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode()
    self.send_response(code);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(body)))
    self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer');self.send_header('X-Content-Type-Options','nosniff')
    self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'self'")
+   for hk,hv in (extra_headers or {}).items():
+    self.send_header(hk,hv)
    self.end_headers();self.wfile.write(body)
   def do_GET(self):
    if not self.allowed():self.send_error(404);return
@@ -257,7 +318,7 @@ def handler(root,token):
      self.reply(200,view(root));return
     if path==prefix+'/api/health':
      import hashlib
-     self.reply(200,{'application':'soundlog-workbench','version':5,'rootKey':hashlib.sha256(str(root).encode()).hexdigest()[:24]});return
+     self.reply(200,{'application':'soundlog-workbench','version':WORKBENCH_VERSION,'rootKey':hashlib.sha256(str(root).encode()).hexdigest()[:24]});return
     if path==prefix+'/api/history':
      from soundlog_memory.processing_history import history
      self.reply(200,history(pipeline));return
@@ -270,6 +331,32 @@ def handler(root,token):
      self.reply(200,daily_runner.check_work_log(pipeline));return
     if path==prefix+'/api/daily-publishing/clis':
      self.reply(200,{'clis':cli_diagnostics.scan(pipeline)});return
+    if path==prefix+'/api/daily-publishing/live':
+     with daily_control_lock:
+      manual_alive=manual_daily is not None and manual_daily.poll() is None
+      manual_day=manual_daily_date if manual_alive else None
+     self.reply(200,daily_runner.live_progress(pipeline,running_override=manual_alive,running_date=manual_day));return
+    if path==prefix+'/api/meeting-minutes/status':
+     params=parse_qs(url.query)
+     day=params.get('date',[''])[0]
+     aid=params.get('activityId',[''])[0]
+     if day and aid:
+      self.reply(200,meeting_refiner.status_view(pipeline,day,aid));return
+     self.reply(200,{'items':meeting_refiner.all_statuses(pipeline)});return
+    if path==prefix+'/api/meeting-minutes/live':
+     params=parse_qs(url.query)
+     day=params.get('date',[''])[0] or None
+     aid=params.get('activityId',[''])[0] or None
+     self.reply(200,meeting_refiner.live_progress(pipeline,date=day,activity_id=aid));return
+    if path==prefix+'/api/meeting-minutes/export':
+     from urllib.parse import quote
+     params=parse_qs(url.query)
+     day=params.get('date',[''])[0]
+     aid=params.get('activityId',[''])[0]
+     filename,md_text,saved_rel=meeting_refiner.export_markdown(pipeline,day,aid,save_copy=True)
+     headers={'Content-Disposition':f'attachment; filename="minutes.md"; filename*=UTF-8\'\'{quote(filename)}'}
+     if saved_rel:headers['X-Saved-Path']=quote(saved_rel)
+     self.reply(200,md_text.encode('utf-8'),'text/markdown; charset=utf-8',extra_headers=headers);return
     if path==prefix+'/api/daily-publishing':
      with daily_control_lock:
       self.reply(200,daily_status())
@@ -285,14 +372,18 @@ def handler(root,token):
      result_state=status.get('resultState')
      if running:
       state='running'
-      if result_state=='waiting_for_mounted_audio':
-       message='正在等待外部录音写入完成…'
-      elif result_state=='waiting_for_stable_files' and phase!='archiving_audio':
-       message='正在等待录音文件稳定…'
+      if result_state=='importing_audio':
+       message='正在校验并导入录音…'
       elif phase=='archiving_audio':
        message='正在校验按天归档…'
+      elif phase=='processing_audio':
+       message='正在转写、分析声音并对齐原文…'
+      elif result_state=='waiting_for_mounted_audio':
+       message='正在等待外部录音写入完成…'
+      elif result_state=='waiting_for_stable_files':
+       message='正在等待录音文件稳定…'
       else:
-       message='正在导入或处理录音…'
+       message='正在检查录音来源…'
      elif status.get('state')=='failed':
       state='failed';message='录音处理或归档未完成，可重试。'
      elif status.get('state')=='completed' and phase=='idle' and not pipeline.inventory():
@@ -302,9 +393,22 @@ def handler(root,token):
      else:
       state='idle';message=''
      analysis=daily_runner.active_analysis(pipeline)
+     with daily_control_lock:
+      manual_alive=manual_daily is not None and manual_daily.poll() is None
+      manual_day=manual_daily_date if manual_alive else None
+     live=daily_runner.live_progress(pipeline,running_override=manual_alive,running_date=manual_day,limit=1)
+     monitor_summary={k:live[k] for k in ('running','date','state','stage','stageIndex','stageLabel',
+                                          'health','healthLabel','elapsedSeconds','idleSeconds',
+                                          'toolCalls','errorCount','currentAction','engine')}
+     mm_live=meeting_refiner.live_progress(pipeline,limit=1)
+     mm_summary={k:mm_live[k] for k in ('running','date','activityId','title','state','stage','stageIndex','stageLabel',
+                                        'health','healthLabel','elapsedSeconds','idleSeconds',
+                                        'toolCalls','errorCount','currentAction','engine')}
      pointer=pipeline.delivery/'product-views/latest.json'
      revision=json.loads(pointer.read_text())['id'] if pointer.exists() else None
      self.reply(200,{'state':state,'phase':phase,'analysisDate':analysis['date'] if analysis else None,
+                     'publishMonitor':monitor_summary,
+                     'meetingMonitor':mm_summary,
                      'productsRevision':revision,'message':message,'agentPrompt':None,
                      'updatedDates':status.get('updatedDates',[]),
                      'trigger':status.get('trigger'),'resultState':status.get('resultState'),
@@ -439,6 +543,38 @@ def handler(root,token):
      self.reply(200,create(payload['title'],payload['when']))
     except (KeyError,TypeError,ValueError) as error:self.reply(400,{'error':str(error)})
     return
+   if urlsplit(self.path).path==prefix+'/api/meeting-minutes/refine':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=2048:raise ValueError('会议纪要请求长度无效')
+     body=json.loads(self.rfile.read(length))
+     if not isinstance(body,dict):raise ValueError('会议纪要请求格式无效')
+     self.reply(202,start_meeting_refine(body.get('date',''),body.get('activityId','')))
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+     self.reply(400,{'error':str(error)})
+    return
+   if urlsplit(self.path).path==prefix+'/api/meeting-minutes/cancel':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=2048:raise ValueError('中止请求长度无效')
+     body=json.loads(self.rfile.read(length))
+     if not isinstance(body,dict):raise ValueError('中止请求格式无效')
+     self.reply(200,meeting_refiner.cancel_refine(pipeline,body.get('date',''),body.get('activityId','')))
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+     self.reply(400,{'error':str(error)})
+    return
+   if urlsplit(self.path).path==prefix+'/api/meeting-minutes/export':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=2048:raise ValueError('导出请求长度无效')
+     body=json.loads(self.rfile.read(length))
+     if not isinstance(body,dict):raise ValueError('导出请求格式无效')
+     save_copy=bool(body.get('saveCopy',True))
+     res=meeting_refiner.export_markdown_result(pipeline,body.get('date',''),body.get('activityId',''),save_copy=save_copy)
+     self.reply(200,{'filename':res['filename'],'savedPath':res['savedPath'],'markdown':res['markdown'],'conflictPreserved':res['conflictPreserved']})
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+     self.reply(400,{'error':str(error)})
+    return
    if urlsplit(self.path).path==prefix+'/api/daily-publishing/clis/verify-agy':
     if not cli_probe_lock.acquire(blocking=False):
      self.reply(409,{'error':'正在验证 Antigravity 后台命令'});return
@@ -449,7 +585,7 @@ def handler(root,token):
     finally:cli_probe_lock.release()
     return
    if urlsplit(self.path).path==prefix+'/api/daily-publishing':
-    nonlocal manual_daily
+    nonlocal manual_daily, manual_daily_date
     try:
      length=int(self.headers.get('Content-Length','0'))
      if not 0<length<=2048:raise ValueError('每日发布设置长度无效')
@@ -458,9 +594,12 @@ def handler(root,token):
      with daily_control_lock:
       if daily_status()['running']:
        self.reply(409,{'error':'已有每日发布正在运行'});return
-      if request=={'action':'run'}:
+      if request.get('action')=='run' and set(request) in ({'action'},{'action','date'}):
        if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')
-       manual_daily=daily_runner.start_manual(pipeline)
+       day=request.get('date')
+       if 'date' in request and not isinstance(day,str):raise ValueError('日期无效')
+       manual_daily=daily_runner.start_manual(pipeline,day)
+       manual_daily_date=day
        self.reply(202,daily_status());return
       if set(request) not in ({'enabled','time'},{'enabled','time','cli'}):
        raise ValueError('每日发布设置无效')
@@ -540,7 +679,8 @@ def handler(root,token):
     continue
    try:
     with question_lock:pending=bool(question_jobs)
-    if time.monotonic()-last_access>=90 and not answer_lock.locked() and not pending:
+    with meeting_refine_lock:refining=bool(meeting_refine_active)
+    if time.monotonic()-last_access>=90 and not answer_lock.locked() and not pending and not refining:
      server.shutdown()
      return
    finally:

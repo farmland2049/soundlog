@@ -23,6 +23,29 @@ class WorkbenchViewTests(unittest.TestCase):
   day=view.day_view(self.p,'2026-11-07');self.assertEqual(len(day['facts']),1)
   self.assertEqual(day['facts'][0]['summary'],self.f.fact()['summary'])
   with self.assertRaises(ValueError):view.day_view(self.p,'../../state')
+ def test_late_audio_is_visible_even_without_semantic_delivery(self):
+  from soundlog_memory.store import write_json
+  from soundlog_memory.scenes import digest_bytes
+  archive=self.p.audio_archive
+  entries={}
+  for day in ['2026-11-07','2026-11-09']:
+   path=archive/day/'test.json'
+   row={'id':'late-evidence','text':'补录原文','start':day+'T12:00:00','end':day+'T12:00:01',
+        'sourceFile':'late.mp3','startOffsetSeconds':1,'endOffsetSeconds':2}
+   write_json(path,{'date':day,'utterances':[row]})
+   entries[day]={'path':str(path.relative_to(archive)),'sha256':digest_bytes(path)}
+  write_json(archive/'latest.json',{'days':entries})
+  listing=view.overview(self.p)['days']
+  self.assertEqual([d['date'] for d in listing],['2026-11-09','2026-11-08','2026-11-07'])
+  self.assertTrue(listing[0]['hasAudioArchive'])
+  self.assertIsNone(listing[0]['bundle'])
+  for day in ['2026-11-07','2026-11-09']:
+   result=view.day_view(self.p,day)
+   self.assertEqual(result['transcript'][0]['text'],'补录原文')
+  self.assertIsNone(view.day_view(self.p,'2026-11-09')['bundle'])
+  self.assertTrue(view.day_view(self.p,'2026-11-07')['bundle'])
+  (archive/'2026-11-09/test.json').write_text('{}')
+  with self.assertRaises(ValueError):view.day_view(self.p,'2026-11-09')
  def test_changed_artifact_never_renders_as_trusted_content(self):
   day=view.day_view(self.p,'2026-11-07');path=self.p.delivery/day['bundle']/'2026-11-07/daily-review.json'
   path.write_text('{}')
@@ -92,7 +115,7 @@ class WorkbenchHTTPTests(unittest.TestCase):
   from unittest.mock import patch
   from soundlog_memory.pipeline import Pipeline
   calls=[]
-  def collect(root):calls.append('collect');return {'copied':0}
+  def collect(root, *, on_copy_start):calls.append('collect');return {'copied':0}
   def start(pipeline):calls.append('pipeline');return {'complete':True,'state':'idle','pendingQuestions':[]}
   with patch('soundlog_memory.audio_sources.collect',collect),patch.object(Pipeline,'start',start):
    self.assertEqual(self.req('/token/api/run','POST')[0],202)
@@ -101,6 +124,57 @@ class WorkbenchHTTPTests(unittest.TestCase):
     if status['state']!='running':break
     time.sleep(.01)
   self.assertEqual(calls,['collect','pipeline'])
+
+ def test_mount_status_recovers_from_waiting_then_reports_copy_and_transcription(self):
+  import threading
+  import time
+  from soundlog_memory.store import write_json
+
+  mounted={'/Volumes/TestRecorder/RECORDER':(1,2)}
+  write_json(self.p.home/'mount-wakes'/('a'*32+'.json'),{'sources':mounted})
+  resume_copy=threading.Event()
+  resume_pipeline=threading.Event()
+  attempts=[]
+
+  def collect(root, *, mounted_directories, on_copy_start):
+   attempts.append(mounted_directories)
+   if len(attempts)==1:
+    return {'waiting':['test recording']}
+   on_copy_start()
+   resume_copy.wait(15)
+   return {'copied':1}
+
+  def start(pipeline):
+   write_json(pipeline.home/'audio-state.json',{'state':'processing_audio'})
+   resume_pipeline.wait(10)
+   write_json(pipeline.home/'audio-state.json',{'state':'idle'})
+   return {'state':'idle','complete':True}
+
+  def wait_for(predicate, timeout=3):
+   deadline=time.monotonic()+timeout
+   while True:
+    status=json.loads(self.req('/token/api/run-status')[1])
+    if predicate(status):
+     return status
+    if time.monotonic()>=deadline:
+     self.fail(f'未读取到预期的导入状态：{status}')
+    time.sleep(.05)
+
+  with patch('soundlog_hub.mount_trigger.mounted_sources',return_value=mounted), \
+       patch('soundlog_memory.audio_sources.collect',collect), patch.object(Pipeline,'start',start):
+   try:
+    self.assertEqual(self.req('/token/api/run?trigger=mount','POST')[0],202)
+    wait_for(lambda s:s['resultState']=='waiting_for_mounted_audio')
+    copying=wait_for(lambda s:s['resultState']=='importing_audio',timeout=12)
+    self.assertIn('校验并导入',copying['message'])
+    resume_copy.set()
+    processing=wait_for(lambda s:s['phase']=='processing_audio')
+    self.assertIsNone(processing['resultState'])
+    self.assertIn('转写',processing['message'])
+   finally:
+    resume_copy.set()
+    resume_pipeline.set()
+   wait_for(lambda s:s['state']=='completed')
 
  def test_button_completes_archive_without_running_agent(self):
   import time

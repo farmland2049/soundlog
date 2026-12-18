@@ -114,6 +114,18 @@ class HubTests(unittest.TestCase):
    self.assertEqual(save.call_args.kwargs['cli'], 'codex')
    current['running'] = True
    self.assertEqual(self.req(path,'POST',{'action':'run'})[0],409)
+ def test_manual_delivery_accepts_a_specific_date(self):
+  from unittest.mock import Mock
+  process=Mock();process.poll.return_value=None
+  from soundlog_daily_runner import start_manual
+  from soundlog_memory import agent_runner
+  with patch('soundlog_daily_runner._agent_config',return_value=None), \
+       patch.object(agent_runner,'_executable',return_value='/fake/hermes'), \
+       patch('soundlog_daily_runner.subprocess.Popen',return_value=process) as spawn:
+   self.assertIs(start_manual(self.p,'2026-11-07'),process)
+   self.assertEqual(spawn.call_args.args[0][-2:],['--date','2026-11-07'])
+   with self.assertRaises(ValueError):start_manual(self.p,'2099-01-01')
+
  def test_daily_cli_scan_updates_installation_status_without_writing_settings(self):
   path = '/token/api/daily-publishing/clis'
   home = self.f.root/'local-cli-test'

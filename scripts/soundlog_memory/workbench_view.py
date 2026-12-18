@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 from .library_tools import library
+from .audio_archive import utterance_days
 from .scenes import digest_bytes
 
 
@@ -48,14 +49,21 @@ def reviews(delivery):
     return rows
 
 
+def archive_dates(pipeline):
+    index = pipeline.audio_archive / "latest.json"
+    return set(json.loads(index.read_text())["days"]) if index.exists() else set()
+
+
 def overview(pipeline):
     delivery=pipeline.delivery;catalog_path=delivery/'catalog.json'
     catalog=json.loads(catalog_path.read_text()) if catalog_path.exists() else {'days':{}}
     facts=library(delivery) if catalog['days'] else [];counts=Counter(f['date'] for f in facts);days=[]
-    for day,bundle in sorted(catalog['days'].items(),reverse=True):
-        daily=artifact(delivery,bundle+'/'+day+'/daily-review.json')
+    archived = archive_dates(pipeline)
+    for day in sorted(set(catalog['days']) | archived, reverse=True):
+        bundle = catalog['days'].get(day)
+        daily=artifact(delivery,bundle+'/'+day+'/daily-review.json') if bundle else {}
         categories=Counter(c for f in facts if f['date']==day for c in f['selectedCategories'])
-        days.append({'date':day,'count':counts[day],'overview':daily.get('overview'),'categories':dict(categories),'bundle':bundle})
+        days.append({'date':day,'count':counts[day],'overview':daily.get('overview'),'categories':dict(categories),'bundle':bundle,'hasAudioArchive':day in archived})
     graph_path=delivery/'task-graph.json';graph=json.loads(graph_path.read_text()) if graph_path.exists() else {'tasks':[]}
     d=derived(delivery) if catalog['days'] else {'topics':[],'writingPlans':[],'cleanDocuments':[],'marks':[],'intents':[]}
     state=pipeline.audio_state();manual_path=pipeline.home/'manual-run.json'
@@ -73,12 +81,17 @@ def overview(pipeline):
 
 def day_view(pipeline, day):
     if not isinstance(day,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day):raise ValueError('日期无效')
-    catalog=json.loads((pipeline.delivery/'catalog.json').read_text())
-    bundle=catalog['days'].get(day)
-    if not bundle:raise ValueError('该日尚无交付资料')
-    facts=[f for f in library(pipeline.delivery) if f['date']==day]
-    return {'date':day,'bundle':bundle,'facts':facts,'review':artifact(pipeline.delivery,bundle+'/'+day+'/daily-review.json'),
-            'scenes':artifact(pipeline.delivery,bundle+'/'+day+'/scenes.json')['reviewedScenes']}
+    catalog_path = pipeline.delivery / 'catalog.json'
+    catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else {'days': {}}
+    bundle = catalog['days'].get(day)
+    archived = day in archive_dates(pipeline)
+    if not bundle and not archived:
+        raise ValueError('该日尚无交付或录音归档')
+    facts = [f for f in library(pipeline.delivery) if f['date'] == day] if bundle else []
+    transcript = next((rows for _, rows in utterance_days(pipeline.audio_archive, day)), []) if archived else None
+    return {'date': day, 'bundle': bundle, 'facts': facts, 'transcript': transcript,
+            'review': artifact(pipeline.delivery,bundle+'/'+day+'/daily-review.json') if bundle else {},
+            'scenes': artifact(pipeline.delivery,bundle+'/'+day+'/scenes.json')['reviewedScenes'] if bundle else []}
 
 
 def connections(pipeline):

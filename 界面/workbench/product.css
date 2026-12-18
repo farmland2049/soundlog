@@ -36,6 +36,7 @@ dialog{width:min(580px,92vw);border:1px solid #dce3d7;border-radius:16px;padding
 .settings-buttons button:disabled { opacity: .55; cursor: default; }
 .publishing-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px; }
 .publishing-clock { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+#daily-target-date { width: auto; min-width: 190px; margin: 0; padding: 7px 9px; }
 #daily-time { width: auto; margin: 0; padding: 7px 9px; }
 .publishing-engine { display: block; margin: 14px 0 6px; font-size: 13px; }
 #daily-cli { width: 100%; }

@@ -1,12 +1,31 @@
 """Safe post-run cleanup for transient sound-event window logs and unreferenced v2 snapshots."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 
+from .evidence import PRUNED_WINDOW_MARKER, read_json
+
 SNAPSHOT_RE = re.compile(r"snapshot-[0-9a-f]+")
+PRUNE_ENV = "SOUNDLOG_PRUNE_WINDOWS"
+
+
+def windows_pruning_enabled(explicit: bool | None = None) -> bool:
+    """原始窗口候选默认保留；仅在显式设置 SOUNDLOG_PRUNE_WINDOWS 时清理。"""
+    if explicit is not None:
+        return explicit
+    return os.environ.get(PRUNE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def write_marker(path: Path, payload: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _dir_size(path: Path) -> int:
@@ -20,25 +39,87 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def prune_sound_event_windows(runs_dir: Path) -> dict:
-    """Remove sound-event-windows.ndjson sidecars once sound-events.json exists."""
+def prune_sound_event_windows(runs_dir: Path, *, enabled: bool | None = None) -> dict:
+    """Remove sound-event-windows.ndjson sidecars, keeping a hash record first.
+
+    默认不删除：原始分类窗口与合并后的事件需分别保存。确需回收空间时设置
+    SOUNDLOG_PRUNE_WINDOWS=1；删除前写入 sound-event-windows.pruned.json，
+    已发布归档据此仍可校验哈希，但逐窗口分数需重跑音频分析才能回查。
+    """
     removed = 0
     freed = 0
-    if not runs_dir.is_dir():
-        return {"removedCount": 0, "freedBytes": 0}
+    recorded = 0
+    on = windows_pruning_enabled(enabled)
+    if not runs_dir.is_dir() or not on:
+        return {"removedCount": 0, "freedBytes": 0, "recordedCount": 0, "enabled": on}
     for ndjson in sorted(runs_dir.glob("*/*/sound-event-windows.ndjson")):
         if ndjson.is_symlink() or not ndjson.is_file():
             continue
         if not (ndjson.parent / "sound-events.json").is_file():
             continue
         try:
-            size = ndjson.stat().st_size
+            payload = ndjson.read_bytes()
+            size = len(payload)
+            write_marker(ndjson.parent / PRUNED_WINDOW_MARKER, {
+                "file": ndjson.name,
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "bytes": size,
+                "prunedAt": datetime.now().isoformat(timespec="seconds"),
+                "note": "原始窗口候选已清理，仅保留内容哈希；合并事件见 sound-events.json。",
+            })
+            recorded += 1
             ndjson.unlink()
             removed += 1
             freed += size
         except OSError:
             continue
-    return {"removedCount": removed, "freedBytes": freed}
+    return {"removedCount": removed, "freedBytes": freed, "recordedCount": recorded, "enabled": on}
+
+
+def reconcile_pruned_window_records(archive_dir: Path) -> dict:
+    """Backfill hash records for window sidecars already removed but still referenced.
+
+    只从当前 latest.json 指向的按天归档取证，不臆造哈希；原文件仍在则跳过。
+    """
+    latest_path = archive_dir / "latest.json"
+    if not latest_path.is_file():
+        return {"recordedCount": 0}
+    try:
+        days = read_json(latest_path).get("days", {})
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"recordedCount": 0}
+    written = 0
+    for day, entry in sorted(days.items()):
+        try:
+            document = read_json(archive_dir / entry["path"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for source in (document.get("sources") or {}).values():
+            item = (source.get("artifacts") or {}).get("sound-event-windows.ndjson")
+            if not isinstance(item, dict):
+                continue
+            origin = Path(item.get("path", ""))
+            sha = item.get("sha256")
+            if not origin.name or not isinstance(sha, str) or len(sha) != 64:
+                continue
+            if origin.is_file() or not origin.parent.is_dir():
+                continue
+            marker = origin.parent / PRUNED_WINDOW_MARKER
+            if marker.exists():
+                continue
+            record = {
+                "file": origin.name,
+                "sha256": sha,
+                "bytes": None,
+                "recordedFrom": f"{day}/{entry['path']}",
+                "note": "原窗口文件已不在本机，哈希取自该日已发布的录音归档。",
+            }
+            try:
+                write_marker(marker, record)
+            except OSError:
+                continue
+            written += 1
+    return {"recordedCount": written}
 
 
 def prune_unreferenced_snapshots(scenes_dir: Path, reference_dirs: list[Path]) -> dict:
