@@ -1,0 +1,40 @@
+{
+  "completedAt": "2026-12-18T23:03:09.656843+00:00",
+  "farmersmemory": {
+    "candidateFiles": 793,
+    "configurationAligned": true,
+    "ledgerDays": 67,
+    "offlineStopped": true,
+    "repeatedWriteCopies": 1,
+    "restoredFiles": 791,
+    "sqliteDatabases": 2,
+    "temporarySelectionReset": true
+  },
+  "farmland": {
+    "candidateFiles": 5556,
+    "nativeActionReadback": true,
+    "offlineStopped": true,
+    "repeatedRefreshChanges": 0,
+    "restoredFiles": 5556,
+    "samplePage": 7,
+    "sqliteDatabases": 2,
+    "temporarySelectionReset": true,
+    "wikiFiles": 567
+  },
+  "independentBackup": false,
+  "liveSelectionChanged": false,
+  "singleDayFiles": 7,
+  "soundlog": {
+    "candidateFiles": 30691,
+    "changedMemoryDates": 0,
+    "days": 37,
+    "historicalReadbacks": 2,
+    "offlineStopped": true,
+    "republishedChangedDays": 0,
+    "restoredFiles": 30689,
+    "searchQueries": 37,
+    "sqliteDatabases": 6,
+    "temporarySelectionReset": true,
+    "verifiedAudio": 214
+  }
+}

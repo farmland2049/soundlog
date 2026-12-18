@@ -1,0 +1,18 @@
+{
+  "appStartedServices": true,
+  "audioRangeVerified": true,
+  "completedAt": "2026-12-18T23:44:41.121185+00:00",
+  "crossMidnightDates": 2,
+  "duplicateSkipped": true,
+  "historyFileRendered": true,
+  "launchesEach": 2,
+  "rendered": [
+    "fod",
+    "soundlog-debug",
+    "farmland",
+    "farmersmemory"
+  ],
+  "secondLaunchReadback": true,
+  "syntheticOnly": true,
+  "temporaryBuilds": true
+}

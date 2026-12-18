@@ -91,7 +91,7 @@ def relocate(module, path, root):
     if not (root/MARK).is_file():
         return path
     meta = read(root/MARK)
-    validate(module, root, meta['id'])
+    root = validate(module, root, meta['id'])
     for prefix in sorted(meta['origins'], key=len, reverse=True):
         if path.is_relative_to(prefix):
             mapped = root/path.relative_to(prefix)
@@ -148,10 +148,44 @@ def inventory(root):
 
 def snapshot(source, dest):
     from contextlib import closing
-    with closing(sqlite3.connect(source.as_uri()+'?mode=ro', uri=True)) as src, closing(sqlite3.connect(dest)) as dst:
-        src.backup(dst)
-        if dst.execute('pragma integrity_check').fetchone() != ('ok',):
-            raise ValueError('数据库快照检查失败')
+    # SQLite may need to create shared memory even for a read-only WAL connection.
+    # Copy a stable DB + journal set first. Only SQLite's private copy may recover or write.
+    def members():
+        state = {}
+        for suffix in ('', '-wal', '-journal'):
+            path = source.with_name(source.name + suffix)
+            if path.is_symlink():
+                raise ValueError('数据库或日志不能为链接')
+            if suffix and not path.exists():
+                continue
+            if not path.is_file():
+                raise ValueError('数据库或日志不是普通文件')
+            info = path.stat()
+            state[path] = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return state
+
+    before = members()
+    check_space(dest.parent, [(p, p.name) for p in before] * 2)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        for path in before:
+            target = Path(tmp)/path.name
+            shutil.copyfile(path, target)
+            if sha(target) != sha(path):
+                raise ValueError('数据库复制校验失败，请暂停写入后重试')
+        if before != members():
+            raise ValueError('数据库复制期间有写入，请暂停写入后重试')
+        output = Path(tmp)/'snapshot'/source.name
+        output.parent.mkdir()
+        with closing(sqlite3.connect(Path(tmp)/source.name)) as src, closing(sqlite3.connect(output)) as dst:
+            src.backup(dst)
+            if dst.execute('pragma integrity_check').fetchall() != [('ok',)]:
+                raise ValueError('数据库快照检查失败')
+        # Some SQLite builds retain empty WAL and SHM files even after close.
+        # Publish only the self-contained database, preserving its original journal mode.
+        wal = output.with_name(output.name + '-wal')
+        if wal.exists() and wal.stat().st_size:
+            raise ValueError('数据库快照仍有未合并日志')
+        output.rename(dest)
 
 
 # Estimate target allocation including small files, directories and working space.

@@ -71,7 +71,39 @@ def artifact_digest(directory, name):
     raise FileNotFoundError('归档工件缺失：' + name)
 
 
+def unchanged_after_move(output, entry, payload):
+    """Only a registered change of root may reuse the old immutable snapshot."""
+    from fod_storage import MARK, SOUND, relocate
+    root = output.absolute().parent.parent
+    if not entry or not (root/MARK).is_file():
+        return False
+    path = output/entry['path']
+    if (path.resolve().parent != output.resolve()/payload['date'] or path.is_symlink()
+            or digest_bytes(path) != entry['sha256']):
+        raise ValueError('迁移前每日归档校验失败')
+    old = read_json(path)
+    moved = {}
+
+    def mapped(name):
+        if name not in moved:
+            moved[name] = str(relocate(SOUND, name, root))
+        return moved[name]
+
+    for source in old['sources'].values():
+        source['audio'] = mapped(source['audio'])
+        for artifact in source['artifacts'].values():
+            artifact['path'] = mapped(artifact['path'])
+    for event in old['acoustics']:
+        reference = event.get('reference')
+        if reference and 'artifact' in reference:
+            reference['artifact'] = mapped(reference['artifact'])
+    return old == payload
+
+
 def publish(runs, originals, output):
+    # Match absolute source references even for callers running inside a restored library.
+    # Keep symlinks visible to the storage checks.
+    runs, originals, output = (Path(p).absolute() for p in (runs, originals, output))
     directories, by_day = [], {}
     for path in sorted(runs.rglob('run-manifest.json')):
         manifest = read_json(path)
@@ -135,6 +167,9 @@ def publish(runs, originals, output):
         if path.exists():
             if read_json(path) != payload:
                 raise ValueError('已有按天归档内容改变，拒绝覆盖')
+        elif unchanged_after_move(output, previous.get(day), payload):
+            current[day] = previous[day]
+            continue
         else:
             write_json(path, payload)
         current[day] = {'path': str(path.relative_to(output)), 'sha256': digest_bytes(path)}

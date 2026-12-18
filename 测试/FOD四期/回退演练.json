@@ -1,0 +1,27 @@
+{
+  "completedAt": "2026-12-18T23:42:15.877580+00:00",
+  "farmersmemory": {
+    "bothVersionsKept": 1,
+    "deletedFilesNotPropagated": 1,
+    "duplicateCopies": 0,
+    "newRecovered": 1
+  },
+  "farmland": {
+    "bothVersionsKept": 1,
+    "deletedFilesNotPropagated": 1,
+    "duplicateCopies": 0,
+    "newRecovered": 1
+  },
+  "soundlog": {
+    "bothVersionsKept": 1,
+    "deletedFilesNotPropagated": 1,
+    "duplicateCopies": 0,
+    "newRecovered": 1
+  },
+  "sqlite": {
+    "automaticMerge": false,
+    "databases": 2,
+    "separateSnapshotsVerified": 4
+  },
+  "syntheticOnly": true
+}

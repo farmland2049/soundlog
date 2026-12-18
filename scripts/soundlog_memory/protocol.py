@@ -60,9 +60,10 @@ class ChatAPI:
         parsed = urllib.parse.urlparse(self.base_url)
         if not self.model or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError('显式配置 SOUNDLOG_MEMORY_API_BASE 与 SOUNDLOG_MEMORY_MODEL；地址不得包含凭据或查询参数')
-        if parsed.scheme != 'https' and not (parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1', '::1')):
+        self.loopback = parsed.hostname in ('localhost', '127.0.0.1', '::1')
+        if parsed.scheme != 'https' and not (parsed.scheme == 'http' and self.loopback):
             raise ValueError('远程 API 必须使用 HTTPS')
-        if not self.key and parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
+        if not self.key and not self.loopback:
             raise ValueError('API 凭据环境变量未设置')
         self.identifier = self.model
         self.endpoint = self.base_url.rstrip('/') + '/chat/completions'
@@ -75,7 +76,11 @@ class ChatAPI:
         request = urllib.request.Request(self.endpoint, canonical(payload).encode(),
                                          {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.key})
         try:
-            with urllib.request.build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
+            # Local requests, including prompts, should never pass through a system proxy.
+            handlers = [NoRedirect()]
+            if self.loopback:
+                handlers.append(urllib.request.ProxyHandler({}))
+            with urllib.request.build_opener(*handlers).open(request, timeout=self.timeout) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
             if len(raw) > 8 * 1024 * 1024:
                 raise ValueError('API 响应超过大小限制')

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
@@ -272,8 +273,9 @@ class MemoryTests(unittest.TestCase):
         server = HTTPServer(('127.0.0.1', 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         try:
-            api = ChatAPI('http://127.0.0.1:' + str(server.server_port) + '/v1', 'fixture')
-            self.assertEqual(self.flow.extract('2026-11-07', api)['state'], 'completed')
+            api = ChatAPI('http://127.0.0.1:' + str(server.server_port) + '/v1', 'fixture', key_env='SOUNDLOG_TEST_DUMMY_KEY')
+            with patch('urllib.request.getproxies', side_effect=AssertionError('unexpected proxy lookup')):
+                self.assertEqual(self.flow.extract('2026-11-07', api)['state'], 'completed')
             self.assertEqual(received[0][0], '/v1/chat/completions')
             self.assertNotIn('/private/source', json.dumps(received))
         finally:

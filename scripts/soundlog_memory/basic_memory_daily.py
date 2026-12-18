@@ -66,6 +66,9 @@ def sync_sources(notes, local, days):
 
 
 def read_sources(notes, day):
+    """Return the hash-checked snapshot unchanged. Resolve stored audio/artifact paths with
+    fod_storage.relocate(SOUND, path, current_root) before opening, or use open_verified.
+    """
     path = note_path(notes, 'sources', day, '.json')
     record = read_json(path)
     payload = {k: v for k, v in record.items() if k != 'fingerprint'}
