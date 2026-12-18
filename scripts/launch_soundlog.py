@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 # Loopback health checks must not pass through system HTTP proxies.
 local_urlopen = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
-WORKBENCH_VERSION = 10
+WORKBENCH_VERSION = 12
 
 
 def root_key(root):
@@ -41,7 +41,8 @@ def existing_run_active(config):
 
 
 def launch(root, open_browser=True):
-    root=Path(root).resolve();home=root/'记忆库/运行/自动管线';home.mkdir(parents=True,exist_ok=True)
+    from fod_storage import sound_root
+    code=Path(root).resolve();root=sound_root(code);home=root/'记忆库/运行/自动管线';home.mkdir(parents=True,exist_ok=True)
     with (home/'launcher.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         path=home/'hub.json';config={}
@@ -52,7 +53,7 @@ def launch(root, open_browser=True):
                 healthy(config,root) and existing_run_active(config)):
             # Never terminate an unknown process just because a PID or port was recorded.
             with (home/'workbench.log').open('a') as log:
-                process=subprocess.Popen([sys.executable,str(root/'scripts/soundlog_hub.py'),'--root',str(root)],cwd=root,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+                process=subprocess.Popen([sys.executable,str(code/'scripts/soundlog_hub.py'),'--root',str(code)],cwd=code,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
             for _ in range(100):
                 if process.poll() is not None:raise RuntimeError('工作台启动失败，请查看记忆库/运行/自动管线/workbench.log')
                 try:config=json.loads(path.read_text())

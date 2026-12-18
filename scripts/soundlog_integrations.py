@@ -17,7 +17,8 @@ def main():
  for name in ['action-execute','action-revoke']:
   a=sub.add_parser(name);a.add_argument('--id',required=True);a.add_argument('--approval',type=Path,required=True);a.add_argument('--allow-live',action='store_true')
  a=sub.add_parser('identity');a.add_argument('--operation',type=Path,required=True);a.add_argument('--approval',type=Path,required=True)
- a=p.parse_args();home=a.root/'记忆库/运行/产品功能'
+ from fod_storage import sound_root
+ a=p.parse_args();home=sound_root(a.root)/'记忆库/运行/产品功能'
  try:
   pipeline=Pipeline(a.root)
   with pipeline.lock():

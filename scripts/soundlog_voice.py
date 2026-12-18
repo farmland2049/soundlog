@@ -7,7 +7,8 @@ from soundlog_memory.pipeline import Pipeline
 def main():
  p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=Path(__file__).resolve().parent.parent)
  p.add_argument('command',choices=['prepare','status','extract','scores','calibrate','probe']);a=p.parse_args()
- with Pipeline(a.root).lock():
+ pipeline=Pipeline(a.root);a.root=pipeline.root
+ with pipeline.lock():
   if a.command in {'extract','scores','calibrate','probe'}:
    from soundlog_memory.voice_features import extract,similarities,calibrate,probe
    result=extract(a.root) if a.command=='extract' else calibrate(a.root) if a.command=='calibrate' else probe(a.root) if a.command=='probe' else similarities(a.root)

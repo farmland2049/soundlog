@@ -27,17 +27,30 @@ AUDIO = {'.mp3', '.wav', '.m4a', '.aac', '.flac'}
 
 class Pipeline:
     def __init__(self, root, notes=None):
-        self.root = Path(root).resolve()
+        from fod_storage import sound_root
+        self.code = Path(root).resolve()
+        self.root = sound_root(self.code)
         self.home = self.root / '记忆库/运行/自动管线'
         self.products = self.root / '产出/功能提炼'
         self.scenes = self.root / '产出/大模型分析素材/每日场景-v2'
         self.delivery = self.root / '产出/自动交付'
-        self.notes = basic_memory_daily.notes_root(self.root, notes)
+        self.explicit_notes = notes or os.environ.get('SOUNDLOG_BASIC_MEMORY_NOTES')
+        self.default_memory = self.code.parents[1]/basic_memory_daily.NOTES_PATH.parent if len(self.code.parents)>1 else self.code
+        self.notes = basic_memory_daily.notes_root(self.code, notes)
         self.audio_archive = self.root / '产出/每日录音归档'
         self.home.mkdir(parents=True, exist_ok=True)
 
+    def check_location(self):
+        from fod_storage import sound_root, MEMORY, selected
+        if sound_root(self.code) != self.root:
+            raise ValueError('数据位置已切换，请重启工作台')
+        if self.notes and self.code == Path(__file__).resolve().parents[2] and not self.explicit_notes:
+            if selected(MEMORY, self.default_memory) != self.notes.parent:
+                raise ValueError('记忆目录已变化，请重启工作台')
+
     @contextmanager
     def lock(self):
+        self.check_location()
         with (self.home / 'pipeline.lock').open('a') as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -131,12 +144,12 @@ class Pipeline:
             try:
                 audio_failed = False
                 if files:
-                    if not any(os.access(self.root / path, os.X_OK) for path in
+                    if not any(os.access(self.code / path, os.X_OK) for path in
                                ('.build/release/SoundlogCLI', '.build/debug/SoundlogCLI')):
                         raise ValueError('现有音频执行程序不可用')
                     with (self.home / 'audio.log').open('a') as log:
                         result = subprocess.run(['bash', 'scripts/process-inbox.sh', '--defer-day-archive'],
-                                                cwd=self.root, stdout=log, stderr=log)
+                                                cwd=self.code, stdout=log, stderr=log)
                     audio_failed = result.returncode != 0
                 write_json(state_path, {'state': 'archiving_audio'})
                 archive = self.archive_audio()
@@ -166,19 +179,19 @@ class Pipeline:
             if any(time.time() - p.stat().st_mtime < 60 for p in files):
                 return {'state': 'waiting_for_stable_files', 'files': [p.name for p in files]}
             if files:
-                if not any(os.access(self.root / path, os.X_OK) for path in ('.build/release/SoundlogCLI', '.build/debug/SoundlogCLI')):
+                if not any(os.access(self.code / path, os.X_OK) for path in ('.build/release/SoundlogCLI', '.build/debug/SoundlogCLI')):
                     raise ValueError('现有音频执行程序不可用；停止，不自动安装或构建依赖')
                 self.save({**state, 'state': 'processing_audio', 'files': [p.name for p in files]})
                 log = self.home / 'audio.log'
                 with log.open('a') as out:
-                    result = subprocess.run(['bash', 'scripts/process-inbox.sh', '--legacy-scenes'], cwd=self.root, stdout=out, stderr=out)
+                    result = subprocess.run(['bash', 'scripts/process-inbox.sh', '--legacy-scenes'], cwd=self.code, stdout=out, stderr=out)
                 if result.returncode:
                     self.save({**state, 'state': 'audio_failed', 'log': str(log)})
                     raise ValueError('音频处理失败，详见 audio.log；下次重试复用已有产物')
             elif state['state'] in {'processing_audio', 'audio_failed'}:
                 # Originals may already be archived when aggregation was interrupted.
                 with (self.home / 'audio.log').open('a') as out:
-                    result = subprocess.run(['python3', 'scripts/build_daily_scenes.py'], cwd=self.root, stdout=out, stderr=out)
+                    result = subprocess.run(['python3', 'scripts/build_daily_scenes.py'], cwd=self.code, stdout=out, stderr=out)
                 if result.returncode:
                     raise ValueError('归档后的场景重建失败，见 audio.log')
             if not (self.scenes / 'latest.json').exists():
@@ -242,7 +255,8 @@ class Pipeline:
                     if not set(categories) <= allowed:
                         raise ValueError('交付分类不得超出原始功能用途')
             # Source metadata is immutable; check each cited quote against its snapshot.
-            snapshot = resolve_snapshot(Path(receipt['sourceSnapshot']))
+            from fod_storage import relocate, SOUND
+            snapshot = resolve_snapshot(relocate(SOUND, receipt['sourceSnapshot'], self.root))
             sr = json.loads((snapshot / 'receipt.json').read_text())
             if sr['snapshotId'] != receipt['sourceSnapshotId']:
                 raise ValueError('结果来源快照不一致')

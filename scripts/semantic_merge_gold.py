@@ -9,7 +9,9 @@ from pathlib import Path
 from soundlog_memory.evidence import read_json
 from soundlog_memory.semantic_gate import prepare_pack, freeze_gold, sha256, _write_once
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+CODE = Path(__file__).resolve().parent.parent
+ROOT = sound_root(CODE)
 PRIVATE_ROOT = (ROOT / '记忆库/运行/语义验收').resolve()
 SCENES = ROOT / '产出/大模型分析素材/每日场景-v2'
 PRODUCTS = ROOT / '产出/功能提炼'

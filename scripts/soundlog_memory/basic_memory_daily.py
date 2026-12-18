@@ -18,6 +18,12 @@ def notes_root(root, configured=None):
         if not notes.is_dir():
             raise ValueError('Basic Memory 笔记目录不存在')
         return notes
+    from fod_storage import selected, MEMORY, settings
+    if Path(root).resolve() == Path(__file__).resolve().parents[2] and settings(MEMORY).exists():
+        try:
+            return selected(MEMORY, Path(root))/'笔记'
+        except (ValueError, OSError, KeyError):
+            return None
     return next((parent / NOTES_PATH for parent in Path(root).parents
                  if (parent / NOTES_PATH).is_dir()), None)
 

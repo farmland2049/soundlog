@@ -14,7 +14,9 @@ from soundlog_memory.store import Store
 from soundlog_memory.products import (export_request, import_result, combine_results,
                                       rebase_completed_results, request_progress)
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+CODE = Path(__file__).resolve().parent.parent
+ROOT = sound_root(CODE)
 
 
 def main(argv=None):

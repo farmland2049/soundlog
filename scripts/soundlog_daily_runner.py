@@ -12,6 +12,7 @@ import re
 import subprocess
 from zoneinfo import ZoneInfo
 
+from fod_storage import log_mismatches
 from soundlog_daily_record import prepare, source, work_section
 from soundlog_memory import agent_runner, daily_archive, product_view
 from soundlog_memory.pipeline import Pipeline
@@ -69,6 +70,11 @@ def _cli_command(pipeline, cli, work_log):
         args.extend(f'Bash(python3 scripts/{script}.py *)'
                     for script in ('soundlog_pipeline', 'soundlog_features', 'soundlog_library',
                                    'soundlog_daily_record'))
+    if cli in ('codex', 'claude') and getattr(pipeline, 'code', pipeline.root) != pipeline.root:
+        if cli == 'codex':
+            args.extend(['--add-dir', str(pipeline.root)])
+        else:
+            args.insert(args.index('--allowedTools'), str(pipeline.root))
     if model:
         args.extend(['--model', model])
     if cli == 'codex':
@@ -505,7 +511,7 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
                    {'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot})
         record('running', engine=engine)
         prompt = f"""执行 Soundlog 每日分析与发布。唯一目标日期 {day}。
-工作目录是 {pipeline.root}，正式笔记目录是 {pipeline.notes}，
+工作目录是 {getattr(pipeline, "code", pipeline.root)}，数据目录是 {pipeline.root}，正式笔记目录是 {pipeline.notes}，
 工作日志目录是 {work_log}。先读 scripts/pipeline-agent.md，
 按其中「次日上午定时分析」和其余分析及发布章节执行。
 本轮使用现有同日归档和同日文字记录。禁止打开、上传、导入、移动或重跑原始音频，
@@ -525,7 +531,7 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
         log_path = pipeline.home/'daily-runs'/f'{day}.log'
         with os.fdopen(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
                        'w', encoding='utf-8') as log:
-            subprocess.run(command, cwd=pipeline.root, input=prompt, text=True, stdout=log,
+            subprocess.run(command, cwd=getattr(pipeline, "code", pipeline.root), input=prompt, text=True, stdout=log,
                            stderr=subprocess.STDOUT, timeout=6900, check=True)
         # Check the agent's completion marker only when no pipeline change was made.
         if (pipeline.state() == current
@@ -563,7 +569,7 @@ def _agent_config(pipeline):
     if not agent.exists():
         return None
     config = plistlib.loads(agent.read_bytes())
-    if config.get('WorkingDirectory') != str(pipeline.root):
+    if config.get('WorkingDirectory') != str(getattr(pipeline, "code", pipeline.root)):
         raise ValueError('每日发布已由另一个 Soundlog 目录管理')
     return config
 
@@ -601,6 +607,42 @@ def is_running(pipeline, job=None):
     return False
 
 
+def source_changes(pipeline, days):
+    """Compare local day ledgers with the last completed analysis, without publishing."""
+    try:
+        available = pipeline.notes and pipeline.notes.is_dir() and os.access(pipeline.notes, os.R_OK | os.X_OK)
+        if available and hasattr(pipeline, 'check_location'):
+            pipeline.check_location()
+    except (OSError, ValueError, KeyError, TypeError):
+        available = False
+    if not available:
+        return {day: {'unavailable': True, 'reason': 'memory_unavailable'} for day in days}
+    hashes = pipeline.state().get('basicMemoryDayHashes', {})
+    changes = {}
+    for day in days:
+        key = hashes.get(day)
+        if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
+            continue
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+            continue
+        try:
+            old = json.loads((pipeline.home/'same-day-sources'/(key+'.json')).read_text())
+            if old['date'] != day or digest(old) != key:
+                raise ValueError('来源快照校验失败')
+            ledger = pipeline.notes/'工作日结'/(day+'.md')
+            if not ledger.exists() and old['workLedger']['state'] == 'missing':
+                continue
+            current = ledger.read_text(encoding='utf-8')
+            pattern = r'^<!-- entry:(.+):start -->$'
+            before = set(re.findall(pattern, old['workLedger'].get('content', ''), re.M))
+            new = set(re.findall(pattern, current, re.M)) - before
+            if new:
+                changes[day] = {'added': len(new)}
+        except (ValueError, OSError, KeyError, TypeError):
+            changes[day] = {'unavailable': True}
+    return changes
+
+
 def schedule_view(pipeline):
     config = _agent_config(pipeline)
     job = _job()
@@ -625,7 +667,9 @@ def schedule_view(pipeline):
     if index.exists():
         dates.update(json.loads(index.read_text())['days'])
     dates.add(target)
-    return {'enabled': config is not None and job.returncode == 0, 'time': _clock(config),
+    changes = source_changes(pipeline, sorted(d for d in dates if d <= target)[-7:])
+    return {'logPathMismatch': log_mismatches(config, pipeline.home/'daily-runs/launchd.log'),
+            'sourceChanges': changes, 'enabled': config is not None and job.returncode == 0, 'time': _clock(config),
             'cli': _configured_cli(config),
             'cliOptions': agent_runner.cli_options(),
             'running': running, 'lastRun': last_run,
@@ -639,12 +683,15 @@ def _work_log(config):
     return default_folder()
 
 
-def check_work_log(pipeline):
-    day = (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
+def check_work_log(pipeline, day=None):
+    from soundlog_memory.evidence import day_bounds
+    day = day or (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
+    day_bounds(day)
     folder = _work_log(_agent_config(pipeline))
     month = folder / (day[:7].replace('-', '') + '.md')
     result = source(month, lambda text: work_section(text, day))
-    return {'date': day, 'file': month.name, 'state': result['state']}
+    return {'date': day, 'file': month.name, 'state': result['state'],
+            'ledger': source_changes(pipeline, [day]).get(day, {})}
 
 
 def start_manual(pipeline, day=None):
@@ -660,12 +707,12 @@ def start_manual(pipeline, day=None):
         raise ValueError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
     runtime = pipeline.home/'daily-runs'
     runtime.mkdir(parents=True, exist_ok=True)
-    command = ['/usr/bin/python3', str(Path(__file__).resolve()), '--root', str(pipeline.root),
+    command = ['/usr/bin/python3', str(Path(__file__).resolve()), '--root', str(getattr(pipeline, "code", pipeline.root)),
                '--work-log', str(work_log), '--cli', cli]
     if day is not None:
         command.extend(['--date', day])
     with (runtime/'manual-launch.log').open('ab') as log:
-        return subprocess.Popen(command, cwd=pipeline.root, stdin=subprocess.DEVNULL,
+        return subprocess.Popen(command, cwd=getattr(pipeline, "code", pipeline.root), stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
 
@@ -689,7 +736,8 @@ def _save_schedule(pipeline, enabled, time, cli, work_log):
     loaded = job.returncode == 0
     if is_running(pipeline, job):
         raise ValueError('每日发布正在运行，完成后可调整定时')
-    if current and loaded == enabled and _clock(current) == time and cli == previous_cli and work_log is None:
+    if (current and loaded == enabled and _clock(current) == time and cli == previous_cli
+            and work_log is None and not log_mismatches(current, pipeline.home/'daily-runs/launchd.log')):
         return schedule_view(pipeline)
     if enabled and not agent_runner._executable(cli, search_path=agent_runner.background_path()):
         raise ValueError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
@@ -700,9 +748,9 @@ def _save_schedule(pipeline, enabled, time, cli, work_log):
     payload = {
         'Label': LABEL,
         'ProgramArguments': ['/usr/bin/python3', str(Path(__file__).resolve()),
-                             '--root', str(pipeline.root), '--work-log', str(work_log),
+                             '--root', str(getattr(pipeline, "code", pipeline.root)), '--work-log', str(work_log),
                              '--trigger', 'scheduled', '--cli', cli],
-        'WorkingDirectory': str(pipeline.root),
+        'WorkingDirectory': str(getattr(pipeline, "code", pipeline.root)),
         'StartCalendarInterval': {'Hour': hour, 'Minute': minute},
         'EnvironmentVariables': {'PATH': agent_runner.background_path(), 'TZ': 'Asia/Shanghai'},
         'StandardOutPath': str(runtime/'launchd.log'),
@@ -762,7 +810,7 @@ def main():
         else:
             cli = args.cli
             if cli is None:
-                cli = _configured_cli(_agent_config(pipeline)) if pipeline.root == ROOT else DEFAULT_CLI
+                cli = _configured_cli(_agent_config(pipeline)) if getattr(pipeline, "code", pipeline.root) == ROOT else DEFAULT_CLI
             result = deliver(pipeline, day, work_log, trigger=args.trigger, cli=cli, check=args.check)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f'每日发布失败：{error}\n')

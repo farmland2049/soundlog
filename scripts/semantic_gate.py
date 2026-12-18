@@ -8,7 +8,9 @@ from pathlib import Path
 from soundlog_memory.semantic_gate import freeze_gold, prepare_pack, score_run
 
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+CODE = Path(__file__).resolve().parent.parent
+ROOT = sound_root(CODE)
 PRIVATE_ROOT = (ROOT / '记忆库/运行/语义验收').resolve()
 
 

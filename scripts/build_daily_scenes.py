@@ -8,7 +8,8 @@ import sys
 from soundlog_memory.cleanup import prune_unreferenced_snapshots
 from soundlog_memory.scenes import build_snapshot
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+ROOT = sound_root(Path(__file__).resolve().parent.parent)
 OUTPUT_DIR = ROOT / '产出/大模型分析素材/每日场景-v2'
 RUNS_DIR = ROOT / '产出/运行历史'
 

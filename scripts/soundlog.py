@@ -10,7 +10,9 @@ from pathlib import Path
 from soundlog_memory.reading import load_verified_result
 from soundlog_memory.scenes import digest_bytes
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+CODE = Path(__file__).resolve().parent.parent
+ROOT = sound_root(CODE)
 PRODUCTS = ROOT / '产出/功能提炼'
 SCENES = ROOT / '产出/大模型分析素材/每日场景-v2'
 SELECTION = ROOT / '产出/2026-11-14-七天验收/current-results.json'
@@ -79,9 +81,9 @@ def main():
     args = p.parse_args()
     try:
         if args.command == 'inbox':
-            return subprocess.call(['bash', str(ROOT / 'scripts/process-inbox.sh'), '--dry-run'], cwd=ROOT)
+            return subprocess.call(['bash', str(CODE / 'scripts/process-inbox.sh'), '--dry-run'], cwd=CODE)
         if args.command == 'process':
-            return subprocess.call([sys.executable, str(ROOT / 'scripts/soundlog_pipeline.py'), 'start'], cwd=ROOT)
+            return subprocess.call([sys.executable, str(CODE / 'scripts/soundlog_pipeline.py'), 'start'], cwd=CODE)
         row, receipt, facts = selected()
         if args.command == 'status':
             inbox = ROOT / '录音/待处理'
@@ -101,10 +103,10 @@ def main():
             result = evidence_context(selected_snapshot(receipt), args.date, args.evidence_id, row['dates'])
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:
-            cmd = [sys.executable, str(ROOT / 'scripts/search_soundlog.py'), args.query, '--result', row['resultId'], '--scenes', str(selected_snapshot(receipt))]
+            cmd = [sys.executable, str(CODE / 'scripts/search_soundlog.py'), args.query, '--result', row['resultId'], '--scenes', str(selected_snapshot(receipt))]
             if args.date: cmd += ['--date', args.date]
             if args.function: cmd += ['--function', args.function]
-            return subprocess.call(cmd, cwd=ROOT)
+            return subprocess.call(cmd, cwd=CODE)
         return 0
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print('soundlog: ' + str(exc), file=sys.stderr)

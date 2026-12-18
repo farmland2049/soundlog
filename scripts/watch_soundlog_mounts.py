@@ -18,7 +18,8 @@ LABEL = 'local.soundlog.mount-monitor'
 
 
 def monitor(root):
-    runtime = home(root)
+    from fod_storage import sound_root
+    runtime = home(sound_root(root))
     runtime.mkdir(parents=True, exist_ok=True)
     def wake(mounted):
         bundle_folder = root/'界面/应用'
@@ -39,7 +40,7 @@ def monitor(root):
         # Requests from a previous monitor session are superseded by fresh mount detection.
         for request in (runtime/'mount-wakes').glob('*.json'):
             request.unlink(missing_ok=True)
-        observe(root, wake, Event())
+        observe(sound_root(root), wake, Event())
 
 
 def install(root):
@@ -48,7 +49,8 @@ def install(root):
         'Farm One Day.app/Contents/MacOS/FarmOneDay', 'Soundlog.app/Contents/MacOS/Soundlog'
     )):
         raise RuntimeError('请先构建 Farm One Day.app')
-    runtime = home(root)
+    from fod_storage import sound_root
+    runtime = home(sound_root(root))
     runtime.mkdir(parents=True, exist_ok=True)
     agents = Path.home()/'Library/LaunchAgents'
     agents.mkdir(parents=True, exist_ok=True)

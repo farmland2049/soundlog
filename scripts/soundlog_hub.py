@@ -75,8 +75,8 @@ def markdown_html(text):
 
 
 def handler(root,token):
- root=Path(root).resolve(); pipeline=Pipeline(root);prefix='/'+token
- fod_worklog=WorkLogWorkbench(pipeline.notes,pipeline.home,workspace=root.parents[1])
+ pipeline=Pipeline(root);root=pipeline.root;prefix='/'+token
+ fod_worklog=WorkLogWorkbench(pipeline.notes,pipeline.home,workspace=pipeline.code.parents[1])
  run_lock=threading.Lock()
  answer_lock=threading.Lock()
  question_lock=threading.Lock()
@@ -328,7 +328,7 @@ def handler(root,token):
     if path==prefix+'/api/agent-settings':
      self.reply(200,agent_runner.settings_view(pipeline));return
     if path==prefix+'/api/daily-publishing/work-log':
-     self.reply(200,daily_runner.check_work_log(pipeline));return
+     self.reply(200,daily_runner.check_work_log(pipeline,parse_qs(url.query).get('date',[None])[0]));return
     if path==prefix+'/api/daily-publishing/clis':
      self.reply(200,{'clis':cli_diagnostics.scan(pipeline)});return
     if path==prefix+'/api/daily-publishing/live':
@@ -503,6 +503,9 @@ def handler(root,token):
     except (BrokenPipeError,ConnectionResetError):pass
   def do_POST(self):
    if not self.allowed():self.send_error(404);return
+   try:pipeline.check_location()
+   except (OSError,ValueError,KeyError):
+    self.reply(409,{'error':'数据目录失联或已切换，请检查位置并重启工作台。'});return
    path=urlsplit(self.path).path
    if path.startswith(prefix+'/api/fod/'):
     try:
@@ -521,8 +524,8 @@ def handler(root,token):
       result={'opened':True}
      elif path==prefix+'/api/fod/open':
       apps={
-       'memory':pipeline.notes.parent/'farmersmemory归档中心.app' if pipeline.notes else None,
-       'farmland':root.parent/'farmland/releases/Farmland.app',
+       'memory':(pipeline.notes.parent/'farmersmemory归档中心.app' if pipeline.notes and (pipeline.notes.parent/'farmersmemory归档中心.app').exists() else pipeline.code.parents[1]/'05-日常工具/farmersmemory/farmersmemory归档中心.app'),
+       'farmland':pipeline.code.parent/'farmland/releases/Farmland.app',
       }
       app=apps.get(body['app'])
       if app is None or not app.is_dir():raise ValueError('未找到已安装的管理应用。')
@@ -693,14 +696,15 @@ def handler(root,token):
 def main():
  p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=Path(__file__).resolve().parent.parent);p.add_argument('--port',type=int,default=0);p.add_argument('--reuse-session',action='store_true');a=p.parse_args()
  token=secrets.token_urlsafe(24)
- previous=a.root/'记忆库/运行/自动管线/hub.json'
+ from fod_storage import sound_root
+ previous=sound_root(a.root)/'记忆库/运行/自动管线/hub.json'
  if a.reuse_session and previous.exists():
   parsed=urlsplit(json.loads(previous.read_text())['url']);candidate=parsed.path.strip('/')
   if parsed.hostname!='127.0.0.1' or not re.fullmatch(r'[A-Za-z0-9_-]{24,}',candidate):raise ValueError('旧会话地址无效')
   token=candidate;a.port=a.port or parsed.port
  request_handler=handler(a.root,token)
  server=ThreadingHTTPServer(('127.0.0.1',a.port),request_handler)
- runtime=a.root/'记忆库/运行/自动管线';runtime.mkdir(parents=True,exist_ok=True)
+ runtime=sound_root(a.root)/'记忆库/运行/自动管线';runtime.mkdir(parents=True,exist_ok=True)
  url=f'http://127.0.0.1:{server.server_port}/{token}/'
  (runtime/'hub.json').write_text(json.dumps({'url':url,'pid':__import__('os').getpid()}));print(url,flush=True)
  threading.Thread(target=request_handler.stop_after_idle,args=(server,),daemon=True).start()

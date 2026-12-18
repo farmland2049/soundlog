@@ -8,7 +8,9 @@ import sys
 from soundlog_memory.unified_search import search_soundlog
 
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+CODE = Path(__file__).resolve().parent.parent
+ROOT = sound_root(CODE)
 
 
 def main(argv=None):

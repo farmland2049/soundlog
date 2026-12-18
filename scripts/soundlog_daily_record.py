@@ -74,10 +74,12 @@ def main():
             row = next((item for item in archive['utterances'] if item['id'] == args.evidence), None)
             if row is None:
                 raise ValueError('该日期没有此逐句证据')
-            original = archive['sources'][row['sourceSHA256']]['audio']
-            if not Path(original).is_file():
+            from fod_storage import sound_root, relocate, SOUND, sha
+            root = sound_root(args.root)
+            original = relocate(SOUND, archive['sources'][row['sourceSHA256']]['audio'], root)
+            if not original.is_file() or sha(original) != row['sourceSHA256']:
                 raise ValueError('归档音频无法读取')
-            result = {**row, 'audio': original}
+            result = {**row, 'audio': str(original)}
         else:
             if args.work_log is None:
                 parser.error('准备材料需要 --work-log')

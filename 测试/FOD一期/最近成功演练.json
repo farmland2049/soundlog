@@ -1,0 +1,155 @@
+{
+  "after": {
+    "audio": [
+      {
+        "date": "2026-11-27",
+        "end": "2026-11-28T00:00:02.000",
+        "evidence": "ev-794f1fe1d45541af2cb894c4",
+        "offsets": [
+          8,
+          12
+        ],
+        "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+        "source": "20261127235950.wav",
+        "start": "2026-11-27T23:59:58.000",
+        "text": "fodprobe8246"
+      },
+      {
+        "date": "2026-11-28",
+        "end": "2026-11-28T00:00:02.000",
+        "evidence": "ev-794f1fe1d45541af2cb894c4",
+        "offsets": [
+          8,
+          12
+        ],
+        "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+        "source": "20261127235950.wav",
+        "start": "2026-11-27T23:59:58.000",
+        "text": "fodprobe8246"
+      }
+    ],
+    "ledger": "2026-11-27.md",
+    "newWikiPage": "after.md",
+    "raw": "demo.extracted.txt#page 7",
+    "sameIndex": {
+      "restoredModes": [
+        "text",
+        "semantic"
+      ],
+      "scopedPrivateHit": false,
+      "scopedWorkHit": true,
+      "unfilteredPrivateHit": true
+    },
+    "sqliteIntegrity": "ok",
+    "wiki": "topic.md"
+  },
+  "before": {
+    "audio": [
+      {
+        "date": "2026-11-27",
+        "end": "2026-11-28T00:00:02.000",
+        "evidence": "ev-794f1fe1d45541af2cb894c4",
+        "offsets": [
+          8,
+          12
+        ],
+        "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+        "source": "20261127235950.wav",
+        "start": "2026-11-27T23:59:58.000",
+        "text": "fodprobe8246"
+      },
+      {
+        "date": "2026-11-28",
+        "end": "2026-11-28T00:00:02.000",
+        "evidence": "ev-794f1fe1d45541af2cb894c4",
+        "offsets": [
+          8,
+          12
+        ],
+        "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+        "source": "20261127235950.wav",
+        "start": "2026-11-27T23:59:58.000",
+        "text": "fodprobe8246"
+      }
+    ],
+    "ledger": "2026-11-27.md",
+    "newWikiPage": "before.md",
+    "raw": "demo.extracted.txt#page 7",
+    "sameIndex": {
+      "restoredModes": [
+        "text",
+        "semantic"
+      ],
+      "scopedPrivateHit": false,
+      "scopedWorkHit": true,
+      "unfilteredPrivateHit": true
+    },
+    "sqliteIntegrity": "ok",
+    "wiki": "topic.md"
+  },
+  "checkedFiles": 18,
+  "completedAt": "2026-12-18T12:47:14.958753+00:00",
+  "newRecording": {
+    "date": "2026-11-29",
+    "duplicateRejected": true,
+    "evidence": "ev-a6f18bb7de74641f41cc0932",
+    "file": "20261129103000.wav",
+    "oldDaysRetained": true,
+    "originalArchiveUnchanged": true,
+    "sha256": "6e49db6ecc812f32cb043fb3c02e4aea55329fa8df27724c5b4e2a76ed57c360",
+    "text": "（Mock 转写内容）",
+    "verifiedReadback": true
+  },
+  "notTested": [
+    "GUI",
+    "real transcription",
+    "mixed-note permissions"
+  ],
+  "replayedEntry": "delta736",
+  "rollback": {
+    "audio": [
+      {
+        "date": "2026-11-27",
+        "end": "2026-11-28T00:00:02.000",
+        "evidence": "ev-794f1fe1d45541af2cb894c4",
+        "offsets": [
+          8,
+          12
+        ],
+        "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+        "source": "20261127235950.wav",
+        "start": "2026-11-27T23:59:58.000",
+        "text": "fodprobe8246"
+      },
+      {
+        "date": "2026-11-28",
+        "end": "2026-11-28T00:00:02.000",
+        "evidence": "ev-794f1fe1d45541af2cb894c4",
+        "offsets": [
+          8,
+          12
+        ],
+        "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+        "source": "20261127235950.wav",
+        "start": "2026-11-27T23:59:58.000",
+        "text": "fodprobe8246"
+      }
+    ],
+    "ledger": "2026-11-27.md",
+    "newWikiPage": "rollback.md",
+    "raw": "demo.extracted.txt#page 7",
+    "sameIndex": {
+      "restoredModes": [
+        "text",
+        "semantic"
+      ],
+      "scopedPrivateHit": false,
+      "scopedWorkHit": true,
+      "unfilteredPrivateHit": true
+    },
+    "sqliteIntegrity": "ok",
+    "wiki": "topic.md"
+  },
+  "scriptSHA256": "7d02399c274df9c4354a192ab6ff5bc379d293c0361434eb5e77fb754747b96a",
+  "syntheticOnly": true
+}

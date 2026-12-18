@@ -10,7 +10,9 @@ from soundlog_memory.protocol import ChatAPI
 from soundlog_memory.store import Store
 from soundlog_memory.workflow import Workflow
 
-ROOT = Path(__file__).resolve().parent.parent
+from fod_storage import sound_root
+CODE = Path(__file__).resolve().parent.parent
+ROOT = sound_root(CODE)
 
 
 def parser():

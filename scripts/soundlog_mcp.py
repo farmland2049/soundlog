@@ -24,7 +24,8 @@ def call(root,name,args):
  for k,v in args.items():
   if not isinstance(v,str) or not v.strip() or len(v)>500:raise ValueError('参数文本无效')
  if args.get('date') and not re.fullmatch(r'\d{4}-\d{2}-\d{2}',args['date']):raise ValueError('日期无效')
- root=Path(root);delivery=root/'产出/自动交付';home=root/'记忆库/运行/自动管线';scenes=root/'产出/大模型分析素材/每日场景-v2'
+ from fod_storage import sound_root
+ root=sound_root(root);delivery=root/'产出/自动交付';home=root/'记忆库/运行/自动管线';scenes=root/'产出/大模型分析素材/每日场景-v2'
  identity_path=root/'记忆库/运行/产品功能/identity-scopes.json'
  bindings=json.loads(identity_path.read_text())['bindings'] if identity_path.exists() else {}
  from soundlog_memory.voice_calibration import confirmed_roles,annotate_evidence

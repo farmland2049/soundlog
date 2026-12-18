@@ -4,10 +4,11 @@ set -uo pipefail
 # 切换到项目根目录
 cd "$(dirname "$0")/.."
 
-INBOX_DIR="录音/待处理"
-ARCHIVE_DIR="录音/已归档"
-RAW_OUTPUT_DIR="产出/运行历史"
-LLM_OUTPUT_DIR="产出/大模型分析素材"
+DATA_ROOT="$(python3 scripts/fod_storage.py show)" || exit 1
+INBOX_DIR="$DATA_ROOT/录音/待处理"
+ARCHIVE_DIR="$DATA_ROOT/录音/已归档"
+RAW_OUTPUT_DIR="$DATA_ROOT/产出/运行历史"
+LLM_OUTPUT_DIR="$DATA_ROOT/产出/大模型分析素材"
 
 is_mock=0
 is_dry_run=0

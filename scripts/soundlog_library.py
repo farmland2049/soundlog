@@ -12,7 +12,8 @@ def main():
  a=sub.add_parser('solve');a.add_argument('--question',required=True)
  a=sub.add_parser('question-expand');a.add_argument('--question',required=True);a.add_argument('--query',action='append',required=True)
  a=sub.add_parser('question-state');a.add_argument('--question',required=True);a.add_argument('--state',choices=['processing','failed','awaiting_agent'],required=True);a.add_argument('--detail',default='')
- a=p.parse_args();root=a.root;delivery=root/'产出/自动交付';home=root/'记忆库/运行/自动管线'
+ from fod_storage import sound_root
+ a=p.parse_args();root=sound_root(a.root);delivery=root/'产出/自动交付';home=root/'记忆库/运行/自动管线'
  try:
   if a.command=='tasks':result=task_ledger(delivery)
   elif a.command=='ask':result=ask(delivery,home,a.question,a.query,root/'产出/大模型分析素材/每日场景-v2' if (root/'产出/大模型分析素材/每日场景-v2/latest.json').exists() else None,project_root=root)
@@ -21,7 +22,7 @@ def main():
   elif a.command=='solve':
    from soundlog_memory.pipeline import Pipeline
    from soundlog_memory.question_runner import solve
-   result=solve(Pipeline(root),a.question)
+   result=solve(Pipeline(a.root),a.question)
   else:result=answer(home,a.question,json.loads(a.file.read_text()))
   print(json.dumps(result,ensure_ascii=False,indent=2));return 0
  except (OSError,ValueError,KeyError,TypeError,RuntimeError) as e:print(str(e));return 2

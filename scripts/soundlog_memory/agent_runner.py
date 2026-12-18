@@ -127,7 +127,7 @@ def _run_cli(pipeline, agent, args, prompt):
 
     with (pipeline.home / 'agent-cli.log').open('ab') as log:
         result = subprocess.run(
-            [executable, *args], cwd=pipeline.root, input=prompt,
+            [executable, *args], cwd=getattr(pipeline, "code", pipeline.root), input=prompt,
             text=True, stdout=log, stderr=subprocess.STDOUT,
         )
     if result.returncode:

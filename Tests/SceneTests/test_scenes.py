@@ -251,6 +251,7 @@ class PipelineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         (self.root/'scripts').mkdir()
+        shutil.copy(ROOT/'scripts/fod_storage.py', self.root/'scripts/fod_storage.py')
         shutil.copy(ROOT/'scripts/process-inbox.sh', self.root/'scripts/process-inbox.sh')
         # 归档步骤由 scripts/soundlog_pipeline.py 承担，夹具需带上入口及依赖包。
         shutil.copy(ROOT/'scripts/soundlog_pipeline.py', self.root/'scripts/soundlog_pipeline.py')
@@ -276,7 +277,7 @@ class PipelineTests(unittest.TestCase):
         (self.root/'scripts'/name).write_text('import sys\nsys.exit('+str(exit_code)+')\n')
 
     def run_pipeline(self):
-        return subprocess.run(['bash', str(self.root/'scripts/process-inbox.sh')], capture_output=True, text=True)
+        return subprocess.run(['bash', str(self.root/'scripts/process-inbox.sh')], env={**os.environ,'HOME':str(self.root)}, capture_output=True, text=True)
 
     def test_success_archives_unchanged_bytes(self):
         r = self.run_pipeline()

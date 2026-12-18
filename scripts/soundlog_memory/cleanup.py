@@ -98,7 +98,11 @@ def reconcile_pruned_window_records(archive_dir: Path) -> dict:
             item = (source.get("artifacts") or {}).get("sound-event-windows.ndjson")
             if not isinstance(item, dict):
                 continue
-            origin = Path(item.get("path", ""))
+            from fod_storage import SOUND, MARK, relocate
+            root = archive_dir.parent.parent
+            origin = relocate(SOUND, item.get("path", ""), root)
+            if (root/MARK).exists() and not origin.is_relative_to(root/'产出/运行历史'):
+                continue
             sha = item.get("sha256")
             if not origin.name or not isinstance(sha, str) or len(sha) != 64:
                 continue

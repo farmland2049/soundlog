@@ -100,7 +100,10 @@ def statuses(pipeline, days):
             if status.get('state') == 'draft_ready' and not (pipeline.delivery/_draft_path(date, bundle)).is_file():
                 status = {'state': 'draft_error'}
         if prior:
+            from fod_storage import relocate, MEMORY
             note = Path(prior['path'])
+            if getattr(pipeline, 'notes', None):
+                note = relocate(MEMORY, note, pipeline.notes.parent)
             try:
                 valid = not note.is_symlink() and note.is_file() and digest_bytes(note) == prior['sha256']
             except OSError:

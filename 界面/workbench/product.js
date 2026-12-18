@@ -923,7 +923,7 @@ const dailyRetry=document.querySelector('#daily-retry');
 const dailyCheckLog=document.querySelector('#daily-check-log');
 const dailyLogResult=document.querySelector('#daily-log-result');
 const logStates={available:'有当天记录',no_entries:'可读取，当天无条目',missing:'文件不存在',unreadable:'文件不可读'};
-let savedDailyTime, savedDailyEnabled, dailyReadId=0;
+let dailyLogMismatch=false, savedDailyTime, savedDailyEnabled, dailyReadId=0;
 let dailyPoll, dailyReady=false, dailyUpdating=false, dailyRunning=false, dailyScanning=false, savedDailyCLI;
 
 async function publishingRequest(body) {
@@ -936,7 +936,7 @@ async function publishingRequest(body) {
 
 function dailyControls() {
  const locked=!dailyReady||dailyUpdating||dailyRunning||dailyScanning;
- const changed=dailyCLI.value!==savedDailyCLI||dailyTime.value!==savedDailyTime||dailyEnabled.checked!==savedDailyEnabled;
+ const changed=dailyLogMismatch||dailyCLI.value!==savedDailyCLI||dailyTime.value!==savedDailyTime||dailyEnabled.checked!==savedDailyEnabled;
  const unavailable=!dailyCLI.value||dailyCLI.selectedOptions[0]?.disabled;
  for(const item of [dailyEnabled,dailyTime,dailyCLI])item.disabled=locked;
  dailySave.disabled=locked||!changed||(dailyEnabled.checked&&unavailable);
@@ -959,6 +959,7 @@ function setPublishingCLIOptions(agents, selected) {
 }
 
 function showDailyStatus(result, loadSettings) {
+ dailyLogMismatch=Boolean(result.logPathMismatch);
  if(loadSettings){
   dailyEnabled.checked=result.enabled;
   dailyTime.value=result.time;
@@ -974,7 +975,11 @@ function showDailyStatus(result, loadSettings) {
   const dates=new Set([result.targetDate,...(result.availableDates||[]),...(data?.days||[]).map(d=>d.date),...(data?.pendingAudioDates||[])]);
   if(previous && previous<=result.targetDate)dates.add(previous);
   const available=[...dates].filter(d=>d && d<=result.targetDate).sort().reverse();
-  dailyDate.replaceChildren(...available.map(d=>new Option(d+(data?.pendingAudioDates?.includes(d)?'（待更新）':''),d)));
+  dailyDate.replaceChildren(...available.map(d=>{
+   const added=result.sourceChanges?.[d]?.added;
+   const label=added?'（日结新增 '+added+' 条）':data?.pendingAudioDates?.includes(d)?'（待更新）':'';
+   return new Option(d+label,d);
+  }));
   dailyDate.value=available.includes(previous)?previous:result.targetDate;
   requestedDailyDate=null;
  }
@@ -1001,6 +1006,11 @@ function showDailyStatus(result, loadSettings) {
   if(engine)details.push(engine.label);
  }
  if(!result.running && last?.error)details.push(last.error);
+ const late=Object.entries(result.sourceChanges||{}).filter(([,row])=>row.added);
+ if(late.length)details.push('上次取材后日结有新增，可选择日期核对并补发。'+late.map(([day,row])=>day+' 新增 '+row.added+' 条').join('，'));
+ if(dailyLogMismatch)details.push('后台日志仍指向其他目录，请保存发布设置以更新位置。');
+ if(Object.values(result.sourceChanges||{}).some(row=>row.reason==='memory_unavailable'))details.push('记忆目录不可用，未核对日结。请检查数据位置后重启工作台。');
+ else if(Object.values(result.sourceChanges||{}).some(row=>row.unavailable))details.push('部分日期无法核对日结');
  dailyDetails.textContent=details.join(' · ');
  dailyDetails.hidden=!details.length;
  if(result.running)dailyRun.textContent='发布中…';
@@ -1068,10 +1078,14 @@ dailyCheckLog.onclick=async()=>{
  dailyLogResult.hidden=false;
  dailyLogResult.textContent='正在检查工作日志…';
  try{
-  const response=await fetch(base+'/api/daily-publishing/work-log',{cache:'no-store'});
+  const response=await fetch(base+'/api/daily-publishing/work-log?date='+encodeURIComponent(dailyDate.value),{cache:'no-store'});
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'检查失败');
   dailyLogResult.textContent='当前检查 · '+result.date+' · '+result.file+' · '+logStates[result.state];
+  if(result.ledger?.added)dailyLogResult.textContent+='。上次取材后日结新增 '+result.ledger.added+' 条。';
+  if(result.ledger?.reason==='memory_unavailable')dailyLogResult.textContent+='。记忆目录不可用，未核对日结。';
+  else if(result.ledger?.unavailable)dailyLogResult.textContent+='。无法核对日结。';
+  if(result.state==='unreadable')dailyLogResult.textContent+='。请检查坚果云文件是否已下载，以及工作台的文件访问权限。';
  }catch(error){dailyLogResult.textContent='检查失败。'+error.message}
  finally{dailyCheckLog.disabled=false}
 };
