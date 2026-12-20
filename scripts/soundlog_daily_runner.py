@@ -13,7 +13,8 @@ import subprocess
 from zoneinfo import ZoneInfo
 
 from fod_storage import log_mismatches
-from soundlog_daily_record import prepare, source, work_section
+from soundlog_daily_record import prepare
+from soundlog_memory import daily_sources
 from soundlog_memory import agent_runner, daily_archive, product_view
 from soundlog_memory.pipeline import Pipeline
 from soundlog_memory.scenes import digest_bytes
@@ -449,6 +450,8 @@ def deliver(pipeline, day, work_log, *, trigger, cli=DEFAULT_CLI, check=False):
 def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
     unreadable = []
     work_log_state = None
+    precheck = {}
+    started = datetime.now(TIMEZONE).isoformat()
     engine = None
     receipt = pipeline.home/'daily-runs'/f'{day}.json'
 
@@ -458,12 +461,15 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
                   'unreadableSources': unreadable, **fields}
         if work_log_state:
             result['workLogState'] = work_log_state
+            result.update(precheck=precheck, precheckedAt=started)
         write_json(receipt, result)
         return result
 
     try:
         work_log = work_log.resolve()
-        sources = prepare(pipeline.notes, work_log, day)
+        errors = {}
+        sources = prepare(pipeline.notes, work_log, day, diagnostics=errors)
+        precheck = {k: {'state': sources[k]['state'], **errors.get(k, {})} for k in daily_sources.KINDS}
         work_log_state = sources['workLog']['state']
         with pipeline.lock():
             current = pipeline.state()
@@ -559,7 +565,8 @@ def _agent_file():
 
 def _launchctl(*args, check=False):
     try:
-        return subprocess.run([LAUNCHCTL, *args], capture_output=True, text=True, timeout=10, check=check)
+        return subprocess.run([LAUNCHCTL, *args], capture_output=True, text=True,
+                              timeout=2 if args[:1] == ('print',) else 10, check=check)
     except subprocess.TimeoutExpired as error:
         raise OSError('macOS 调度服务响应超时') from error
 
@@ -595,16 +602,39 @@ def _job():
     return _launchctl('print', f'{_service()}/{LABEL}')
 
 
-def is_running(pipeline, job=None):
-    job = _job() if job is None else job
-    if re.search(r'^\s*pid = \d+', job.stdout, re.M):
+def _probe_job():
+    """A failed print is not evidence that the service was disabled."""
+    try:
+        job = _job()
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        timed_out = isinstance(exc, subprocess.TimeoutExpired) or isinstance(exc.__cause__, subprocess.TimeoutExpired)
+        return None, 'timeout' if timed_out else 'unavailable'
+    stdout = getattr(job, 'stdout', None)
+    stderr = getattr(job, 'stderr', None)
+    if not isinstance(stdout, str):
+        return None, 'invalid'
+    if job.returncode != 0:
+        if isinstance(stderr, str) and f'Could not find service "{LABEL}"' in stderr:
+            return job, None
+        return None, 'failed'
+    if not stdout.strip():
+        return None, 'empty'
+    if LABEL not in stdout or not re.search(r'^\s*(?:pid|state)\s*=', stdout, re.M):
+        return None, 'invalid'
+    return job, None
+
+
+def _running(pipeline, job):
+    from fod_overview import busy, local
+    if job is not None and not job.returncode and re.search(r'^\s*pid = \d+', job.stdout, re.M):
         return True
-    with (pipeline.home/'daily-delivery.lock').open('a') as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-    return False
+    return busy(local(pipeline.home, 'daily-delivery.lock'))
+
+
+def is_running(pipeline, job=None):
+    if job is None:
+        job, _ = _probe_job()
+    return _running(pipeline, job)
 
 
 def source_changes(pipeline, days):
@@ -617,19 +647,21 @@ def source_changes(pipeline, days):
         available = False
     if not available:
         return {day: {'unavailable': True, 'reason': 'memory_unavailable'} for day in days}
-    hashes = pipeline.state().get('basicMemoryDayHashes', {})
+    try:
+        hashes = pipeline.state().get('basicMemoryDayHashes', {})
+    except daily_sources.ERRORS:
+        return {day: {'unavailable': True} for day in days}
     changes = {}
     for day in days:
-        key = hashes.get(day)
-        if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
-            continue
         if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
             continue
         try:
-            old = json.loads((pipeline.home/'same-day-sources'/(key+'.json')).read_text())
-            if old['date'] != day or digest(old) != key:
-                raise ValueError('来源快照校验失败')
+            old = daily_sources.snapshot(pipeline, day, hashes)
+            if not old:
+                continue
             ledger = pipeline.notes/'工作日结'/(day+'.md')
+            if ledger.resolve() != ledger:
+                raise ValueError('日结路径异常')
             if not ledger.exists() and old['workLedger']['state'] == 'missing':
                 continue
             current = ledger.read_text(encoding='utf-8')
@@ -638,15 +670,17 @@ def source_changes(pipeline, days):
             new = set(re.findall(pattern, current, re.M)) - before
             if new:
                 changes[day] = {'added': len(new)}
-        except (ValueError, OSError, KeyError, TypeError):
+        except daily_sources.ERRORS:
             changes[day] = {'unavailable': True}
     return changes
 
 
 def schedule_view(pipeline):
     config = _agent_config(pipeline)
-    job = _job()
-    running = is_running(pipeline, job)
+    job, issue = _probe_job()
+    running = _running(pipeline, job)
+    if job is not None and not job.returncode and config is None:
+        issue = 'config'
     receipts = (pipeline.home/'daily-runs').glob('????-??-??.json')
     latest = max(receipts, key=lambda path: path.stat().st_mtime, default=None)
     last_run = None
@@ -660,7 +694,7 @@ def schedule_view(pipeline):
         if 'workLogState' in record:
             last_run['workLogState'] = record['workLogState']
         if last_run.get('state') == 'running' and not running:
-            last_run.update(state='interrupted')
+            last_run.update(state='unknown' if issue else 'interrupted')
     target = (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
     dates = set(product_view.delivery_days(pipeline.delivery))
     index = pipeline.audio_archive/'latest.json'
@@ -669,7 +703,8 @@ def schedule_view(pipeline):
     dates.add(target)
     changes = source_changes(pipeline, sorted(d for d in dates if d <= target)[-7:])
     return {'logPathMismatch': log_mismatches(config, pipeline.home/'daily-runs/launchd.log'),
-            'sourceChanges': changes, 'enabled': config is not None and job.returncode == 0, 'time': _clock(config),
+            'sourceChanges': changes, 'schedulerIssue': issue,
+            'enabled': None if issue else config is not None and job.returncode == 0, 'time': _clock(config),
             'cli': _configured_cli(config),
             'cliOptions': agent_runner.cli_options(),
             'running': running, 'lastRun': last_run,
@@ -687,11 +722,14 @@ def check_work_log(pipeline, day=None):
     from soundlog_memory.evidence import day_bounds
     day = day or (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
     day_bounds(day)
-    folder = _work_log(_agent_config(pipeline))
-    month = folder / (day[:7].replace('-', '') + '.md')
-    result = source(month, lambda text: work_section(text, day))
-    return {'date': day, 'file': month.name, 'state': result['state'],
-            'ledger': source_changes(pipeline, [day]).get(day, {})}
+    name = day[:7].replace('-', '') + '.md'
+    try:
+        month = _work_log(_agent_config(pipeline)) / name
+    except daily_sources.ERRORS:
+        month = None
+    result = daily_sources.compare(pipeline, day, month)
+    return {'date': day, 'file': name, 'state': result['sources']['workLog']['now'],
+            'ledger': source_changes(pipeline, [day]).get(day, {}), **result}
 
 
 def start_manual(pipeline, day=None):
@@ -732,7 +770,9 @@ def _save_schedule(pipeline, enabled, time, cli, work_log):
     current = _agent_config(pipeline)
     previous_cli = _configured_cli(current)
     cli = cli or previous_cli
-    job = _job()
+    job, issue = _probe_job()
+    if issue or (job.returncode == 0 and current is None):
+        raise ValueError('未能确认定时状态，请重新读取后再调整')
     loaded = job.returncode == 0
     if is_running(pipeline, job):
         raise ValueError('每日发布正在运行，完成后可调整定时')

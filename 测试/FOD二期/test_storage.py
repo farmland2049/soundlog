@@ -192,7 +192,8 @@ class StorageTests(unittest.TestCase):
         p = Pipeline(self.sound,self.memory/'笔记')
         path = runner._agent_file()
         path.parent.mkdir(parents=True,exist_ok=True)
-        with patch.object(runner,'_job',return_value=SimpleNamespace(returncode=1)), \
+        with patch.object(runner,'_job',return_value=SimpleNamespace(
+                returncode=113, stdout='', stderr=f'Could not find service "{runner.LABEL}"')), \
              patch.object(runner,'_launchctl') as launch, patch.object(runner,'is_running',return_value=False), \
              patch.object(runner,'schedule_view',return_value={}):
             runner.save_schedule(p,enabled=False,time='04:00',cli='hermes',work_log=self.tmp)

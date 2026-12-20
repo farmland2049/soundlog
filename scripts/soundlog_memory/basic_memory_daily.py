@@ -36,6 +36,13 @@ def note_path(notes, section, day, suffix):
     return path
 
 
+def source_payload(package, day):
+    targets = {sha: {k: source[k] for k in ('sourceSHA256', 'audio', 'start', 'end')}
+               for sha, source in package['sources'].items()}
+    return {'schemaVersion': 1, 'date': day, 'sources': targets,
+            'utterances': package['utterances'], 'acoustics': package['acoustics']}
+
+
 def sync_sources(notes, local, days):
     updated = []
     for day, row in days.items():
@@ -45,10 +52,7 @@ def sync_sources(notes, local, days):
         package = read_json(path)
         if package['date'] != day:
             raise ValueError('录音归档日期不符')
-        targets = {sha: {k: source[k] for k in ('sourceSHA256', 'audio', 'start', 'end')}
-                   for sha, source in package['sources'].items()}
-        payload = {'schemaVersion': 1, 'date': day, 'sources': targets,
-                   'utterances': package['utterances'], 'acoustics': package['acoustics']}
+        payload = source_payload(package, day)
         fingerprint = digest(payload)
         dest = note_path(notes, 'sources', day, '.json')
         record = {'fingerprint': fingerprint, **payload}

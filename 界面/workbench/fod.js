@@ -243,7 +243,107 @@ window.fod = (() => {
     return false;
   }
 
+  const moduleNames={soundlog:'Soundlog',farmersmemory:'FarmersMemory',farmland:'Farmland'};
+  const taskNames={audio:'Soundlog · 录音归档',daily:'Soundlog · 简报发布',memory:'FarmersMemory · 日结归档',farm:'Farmland · 资料处理'};
+  const taskStates={offline:'模块不可用',none:'暂无回执',invalid:'回执异常',unknown:'未知状态',running:'运行中',
+    interrupted:'可能已中断',success:'成功',pending:'尚有待处理文件',failed:'失败',reused:'沿用已有结果',
+    reused_partial:'来源不可读，沿用已有结果',empty:'无可处理资料',partial:'部分失败',unverified:'未核实写入',
+    preview:'仅预演',unconfirmed:'标记处理中，尚未核实'};
+  function line(parent,tag,text) {
+    const el=document.createElement(tag);
+    el.textContent=text;
+    parent.append(el);
+    return el;
+  }
+  function statusCard(parent,title,detail) {
+    const box=line(parent,'div','');
+    box.className='fod-info-row';
+    line(box,'strong',title);
+    if(detail)line(box,'small',detail);
+    return box;
+  }
+  const shortTime=value=>value.slice(0,19).replace('T',' ');
+  let overviewRequest=0;
+  async function refreshOverview(scan){
+    const id=++overviewRequest;
+    const storage=byId('fod-storage'), tasks=byId('fod-tasks');
+    const scanButton=byId('fod-scan');
+    tasks.textContent='正在读取回执…';
+    storage.textContent=scan?'正在统计容量…':'正在检查位置…';
+    scanButton.disabled=scan;
+    api('/tasks').then(data=>{
+      if(id!==overviewRequest)return;
+      tasks.replaceChildren();
+      for(const row of data.tasks){
+        const details=[];
+        if(row.date)details.push('资料日期 '+row.date);
+        if(row.time)details.push('任务时间 '+shortTime(row.time));
+        if(row.modified)details.push('回执修改 '+shortTime(row.modified));
+        statusCard(tasks,taskNames[row.kind]+'　'+taskStates[row.state],details.join(' · '));
+      }
+    }).catch(()=>{if(id===overviewRequest)tasks.textContent='无法读取任务回执。'});
+    try{
+      const data=await api('/storage'+(scan?'?scan=1':''));
+      if(id!==overviewRequest)return;
+      storage.replaceChildren();
+      for(const row of data.modules){
+        let detail={unavailable:'位置不可用，请在原应用检查目录、权限和身份',incomplete:'统计中断，请检查链接或权限',ready:'可用'}[row.state];
+        if(row.files!==undefined)detail+=' · '+row.files.toLocaleString()+' 个文件 · '+(row.bytes/1048576).toLocaleString(undefined,{maximumFractionDigits:2})+' MiB';
+        statusCard(storage,moduleNames[row.module]+'　'+detail,row.path);
+      }
+      line(storage,'small','检查时间 '+shortTime(data.checkedAt));
+    }catch{if(id===overviewRequest)storage.textContent='暂时无法统计，请稍后刷新。'}
+    finally{if(id===overviewRequest)scanButton.disabled=false;}
+  }
+  byId('fod-scan').onclick=()=>refreshOverview(true);
+  byId('fod-refresh').onclick=()=>refreshOverview(false);
+
+  const queryInput=byId('fod-query'), matches=byId('fod-matches');
+  const moduleChoices=[...document.querySelectorAll('#fod-search input[name=module]')];
+  let queryNumber=0;
+  for(const choice of moduleChoices){
+    choice.onchange=()=>{queryNumber++;matches.replaceChildren()};
+  }
+  const searchStates={ready:'已查授权范围',unapproved:'尚未确认工作片段',offline:'未查，位置不可用',
+    partial:'部分片段失效或超出读取上限，未查全',invalid:'工作范围设置损坏，已停查'};
+  function resetSearch() {
+    queryNumber++;
+    matches.replaceChildren();
+    queryInput.value='';
+  }
+  settingsDialog.addEventListener('close', resetSearch);
+  queryInput.oninput=()=>{queryNumber++;matches.replaceChildren()};
+  byId('fod-search').onsubmit=async event=>{
+    event.preventDefault();
+    const query=queryInput.value.trim();
+    if(!query)return;
+    const modules=moduleChoices.filter(choice=>choice.checked).map(choice=>choice.value);
+    if(!modules.length){matches.textContent='请选择至少一种工作来源。';return;}
+    const id=++queryNumber;
+    matches.textContent='正在核对工作范围和出处…';
+    try{
+      const result=await api('/work-search',{query,modules});
+      if(id!==queryNumber)return;
+      matches.replaceChildren();
+      for(const group of result.groups){
+        const count=group.truncated?'仅显示前 '+group.hits.length+' 条':group.hits.length+' 条';
+        const box=statusCard(matches,moduleNames[group.module]+' · '+count,searchStates[group.state]);
+        for(const {text,ref} of group.hits){
+          const detail=line(box,'details','');
+          const label=ref.audio?ref.day+' · 机器转写 '+ref.start+'–'+ref.end+' 秒':
+            ref.entry?ref.day+' · 工作日结 第 '+ref.line+' 行':
+            '资料 '+ref.source+' · 第 '+ref.page+' 页，第 '+ref.line+' 行';
+          line(detail,'summary',label+'　'+text.slice(0,68)+(text.length>68?'…':''));
+          line(detail,'p',text);
+          line(detail,'small',(ref.audio?'证据 '+ref.evidence+' · 录音 '+ref.audio+' · ':
+            ref.entry?'条目 '+ref.entry+' · ':'')+'版本 '+ref.version);
+        }
+      }
+    }catch{if(id===queryNumber)matches.textContent='无法完成检索，请检查工作范围。'}
+  };
+
   function settings(tab,focusTab=false) {
+    if(tab!=='search')resetSearch();
     for (const element of document.querySelectorAll('[data-setting]')) {
       const active=element.dataset.setting===tab;
       element.setAttribute('aria-selected',String(active));
@@ -252,6 +352,7 @@ window.fod = (() => {
     }
     if (!settingsDialog.open) settingsDialog.showModal();
     if (focusTab) byId('fod-tab-'+tab).focus();
+    if (tab==='overview') refreshOverview(false);
     if (tab==='soundlog') window.dispatchEvent(new Event('fod:soundlog-settings'));
   }
 

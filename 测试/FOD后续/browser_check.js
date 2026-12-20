@@ -1,0 +1,126 @@
+// Only runs against browser_check.py's loopback server and generated sources.
+const {chromium}=require('playwright');
+const mode=process.argv[4], url='http://127.0.0.1:'+process.argv[2]+'/test-fod/';
+const day='2026-11-27', word='模拟制动', excluded=['private924','unclassified731'];
+const all=['soundlog','farmersmemory','farmland'];
+const checks=[];
+const clean=text=>excluded.every(token=>!text.includes(token));
+let width=1280, step='启动浏览器';
+function check(name, ok, observed){
+  checks.push({width,name,passed:Boolean(ok),observed});
+  if(!ok)throw new Error(name);
+}
+async function test(browser){
+  const page=await browser.newPage({viewport:{width,height:800}});
+  page.setDefaultTimeout(6000);
+  const errors=[], logs=[], requests=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  page.on('console',msg=>logs.push(msg.text()));
+  page.on('request',req=>requests.push(req.url()));
+  await page.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
+  await page.goto(url);
+  step='打开设置并等待发布接口';
+  const daily=page.waitForResponse(url+'api/daily-publishing');
+  if(width>500)await page.click('#open-settings');
+  else await page.evaluate(()=>window.fod.settings('soundlog'));
+  const status=await daily, payload=await status.json();
+  const select=page.locator('#daily-target-date');
+  if(mode==='broken'){
+    check('无效模拟输出已降级',status.status()===200&&payload.schedulerIssue==='invalid'&&payload.enabled===null);
+    await page.locator('#daily-retry').waitFor();
+    await select.selectOption(day);
+    check('原错误情形现在可选日',await select.inputValue()===day,await select.inputValue());
+    await page.close();
+    return;
+  }
+  check('发布状态返回样例日期',status.status()===200&&payload.availableDates.includes(day),{http:status.status()});
+  step='选择日期';
+  await select.selectOption(day);
+  check('选中正确日期',await select.inputValue()===day,await select.inputValue());
+  const search=page.locator('#fod-matches');
+  const options=all.map(id=>page.locator('#fod-search input[value="'+id+'"]'));
+  const submit=async(q,selected,counts,label,states)=>{
+    step=label;
+    await page.fill('#fod-query',q);
+    const pending=page.waitForResponse(url+'api/fod/work-search');
+    await page.click('#fod-search button[type=submit]');
+    const response=await pending;
+    const req=response.request();
+    const data=await response.json();
+    await page.waitForFunction(n=>document.querySelectorAll('#fod-matches .fod-info-row').length===n,selected.length);
+    const actual=data.groups.map(g=>g.hits.length);
+    const rendered=await search.locator('.fod-info-row').evaluateAll(rows=>rows.map(row=>row.querySelectorAll('details').length));
+    const present=data.groups.map(g=>g.module);
+    const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+    check(label+' · 仅选定来源和预期数量',response.status()===200&&req.method()==='POST'&&req.postDataJSON().query===q
+      &&equal(req.postDataJSON().modules,selected)&&equal(present,selected)&&equal(actual,counts)&&equal(rendered,counts)
+      &&(!states||equal(states,data.groups.map(g=>g.state))),{modules:present,api:actual,dom:rendered});
+    check(label+' · 返回值和展开前后全部文字无排除标记',clean(JSON.stringify(data))&&clean(await search.textContent()));
+    return data;
+  };
+  if(mode==='normal'){
+    step='检查按日核对';
+    await page.click('#daily-check-log');
+    await page.waitForFunction(()=>document.querySelector('#daily-log-result').innerText.includes('有本机归档'));
+    const text=await page.innerText('#daily-log-result');
+    check('按日核对显示三个时点及当天资料',[day,'预检','最近完成的取材','现在','工作日结','工作日志','未同步'].every(x=>text.includes(x)));
+    step='检查储存和任务';
+    await page.click('#fod-tab-overview');
+    await page.click('#fod-scan');
+    await page.waitForFunction(()=>document.querySelector('#fod-storage').innerText.includes('MiB'));
+    check('三个模块均完成容量统计',(await page.innerText('#fod-storage')).split('MiB').length===4);
+    check('四类任务分别显示',await page.locator('#fod-tasks .fod-info-row').count()===4);
+  }
+  await page.click('#fod-tab-search');
+  if(mode==='normal'){
+    const data=await submit(word,all,[1,1,1],'共同词',['ready','ready','ready']);
+    const hits=data.groups.map(g=>g.hits[0]);
+    check('三处命中内容和出处准确',hits[0].text===word+' 原话'&&hits[0].ref.start===0&&hits[0].ref.end===1
+      &&hits[1].text==='- 做了什么：'+word+' 讨论'&&hits[1].ref.entry==='demo:a'&&hits[2].text===word+' 资料'
+      &&hits[2].ref.page===7&&hits[2].ref.source==='S1');
+    for(const item of await search.locator('details').all())await item.locator('summary').click();
+    const contents=await search.innerText();
+    check('展开三个出处无额外私人或未分类上下文',clean(contents)&&contents.includes('第 7 页')
+      &&hits.every(h=>contents.includes(h.text)&&contents.includes(h.ref.version)));
+    check('窄屏长标识无水平溢出',await page.locator('#fod-setting-search').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await submit(excluded[0],all,[0,0,0],'私人专用词');
+    await submit(excluded[1],all,[0,0,0],'未分类专用词');
+    for(let i=0;i<3;i++){
+      for(let j=0;j<3;j++)await options[j].setChecked(i===j);
+      check('换范围清空旧结果 '+all[i],(await search.textContent())==='');
+      await submit(word,[all[i]],[1],'单选 '+all[i]);
+    }
+    await options[2].uncheck();
+    const count=requests.length;
+    await page.click('#fod-search button[type=submit]');
+    check('空范围不会退回全库',(await search.innerText()).includes('至少一种')
+      &&!requests.slice(count).some(s=>s.endsWith('/work-search')));
+    const rejected=await page.evaluate(async()=>{
+      const r=await fetch('api/fod/work-search',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({query:'private924',modules:['all'],path:'../private924'})});
+      return [r.status,await r.text()];
+    });
+    check('越权请求拒绝且错误不回显',rejected[0]===400&&clean(rejected[1]));
+  }else if(mode==='offline'){
+    await submit(word,all,[1,0,1],'日结离线',['ready','offline','ready']);
+  }else if(mode==='changed'){
+    await submit(word,all,[1,0,0],'内容被替换和标签撤销',['ready','partial','partial']);
+  }else{
+    await submit(word,all,[0,0,0],'未授权或已撤回',['unapproved','unapproved','unapproved']);
+  }
+  await page.click('#close-settings');
+  await page.waitForFunction(()=>!document.querySelector('#fod-query').value);
+  check('关闭后清空输入和结果',(await search.textContent())==='');
+  check('请求网址和控制台无测试词',clean(JSON.stringify([logs,requests]))&&!decodeURIComponent(requests.join(' ')).includes(word));
+  check('无页面脚本异常',!errors.length,errors.length);
+  await page.close();
+}
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.argv[3],headless:true});
+  try{
+    for(width of mode==='normal'?[1280,390]:[1280])await test(browser);
+  }finally{await browser.close()}
+})().catch(error=>{
+  checks.push({width,name:step,passed:false,observed:error.name});
+  process.exitCode=1;
+}).finally(()=>console.log(JSON.stringify(checks)));

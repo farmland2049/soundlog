@@ -239,7 +239,35 @@
  <button type="button" role="tab" id="fod-tab-memory" aria-controls="fod-setting-memory" data-setting="memory" aria-selected="false" tabindex="-1">FarmersMemory</button>
  <button type="button" role="tab" id="fod-tab-farmland" aria-controls="fod-setting-farmland" data-setting="farmland" aria-selected="false" tabindex="-1">Farmland</button>
  <button type="button" role="tab" id="fod-tab-worklog" aria-controls="fod-setting-worklog" data-setting="worklog" aria-selected="false" tabindex="-1">工作日志</button>
+ <button type="button" role="tab" id="fod-tab-overview" aria-controls="fod-setting-overview" data-setting="overview" aria-selected="false" tabindex="-1">储存与任务</button>
+ <button type="button" role="tab" id="fod-tab-search" aria-controls="fod-setting-search" data-setting="search" aria-selected="false" tabindex="-1">工作检索</button>
 </div>
+<section id="fod-setting-overview" role="tabpanel" aria-labelledby="fod-tab-overview" hidden>
+ <div class="settings-section">
+  <div class="fod-inline-actions"><h3>储存位置</h3><button class="history-open" id="fod-scan">统计容量</button><button class="history-open" id="fod-refresh">刷新状态</button></div>
+  <div id="fod-storage" role="status"></div>
+  <p>按各项目备份范围统计逻辑大小。Farmland 只统计知识库及桌面工作区，登记在外的原件另算。</p>
+  <p>独立备份、真实恢复抽验均未核实。12 月 19 日本机副本演练通过。</p>
+  <p>2026 年 12 月 18 日实测 102 份环境声明细。若全部压缩且移除对应原件，预计节省 5.83 GiB。当前已释放量未核实。</p>
+ </div>
+ <div class="settings-section"><h3>最近任务</h3><div id="fod-tasks" role="status"></div>
+  <p>仅显示最近回执。处理异常请回到对应应用，核对记录后再决定是否重试。</p>
+ </div>
+</section>
+<section id="fod-setting-search" role="tabpanel" aria-labelledby="fod-tab-search" hidden>
+ <form id="fod-search" class="settings-section">
+  <h3>工作检索</h3>
+  <p>仅查本机逐条确认的工作片段，不会自动收录整份笔记、录音或专业资料。</p>
+  <fieldset class="fod-scope"><legend>本次查哪些已确认的工作片段</legend>
+   <label><input type="checkbox" name="module" value="soundlog" checked> 录音原话</label>
+   <label><input type="checkbox" name="module" value="farmersmemory" checked> 工作日结</label>
+   <label><input type="checkbox" name="module" value="farmland" checked> 专业资料</label>
+  </fieldset>
+  <label for="fod-query">关键词</label>
+  <div class="fod-inline-actions"><input type="search" id="fod-query" autocomplete="off" maxlength="80" required><button class="start-run" type="submit">检索</button></div>
+  <div id="fod-matches" role="status"></div>
+ </form>
+</section>
 <section id="fod-setting-soundlog" role="tabpanel" aria-labelledby="fod-tab-soundlog">
 <div class="settings-section fod-soundlog-tools"><h3>录音处理</h3><div class="fod-inline-actions"><button id="start-run" class="start-run">开始处理录音</button><a class="debug fod-secondary" href="debug/" target="_blank" rel="noopener">打开 Soundlog 调试后台 <span aria-hidden="true">↗</span></a></div>
  <div class="fod-recording-status"><span id="run-status" role="status"></span><div id="pipeline-progress" class="pipeline-progress" data-state="idle"><div class="progress-caption"><span id="pipeline-stage">等待开始</span><span id="pipeline-stage-count">0/3</span></div><div id="pipeline-progress-track" class="progress-track" role="progressbar" aria-label="整条处理管线进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><div id="pipeline-progress-fill" class="progress-fill"></div><div class="progress-ticks" aria-hidden="true"><span></span><span></span><span></span></div></div></div></div>
@@ -269,7 +297,7 @@
   <button type="button" id="daily-open-monitor" class="history-open fod-monitor-link">查看实时终端监控</button>
  </div>
  <button type="button" class="history-open" id="daily-retry" hidden>重新读取设置</button>
- <button type="button" class="history-open" id="daily-check-log">核对所选日期的日结和工作日志</button>
+ <button type="button" class="history-open" id="daily-check-log">核对当天录音、日结和工作日志</button>
  <p id="daily-log-result" class="quiet" role="status" hidden></p>
  <p id="daily-settings-status" role="status" hidden></p>
  <label class="publishing-clock" for="daily-target-date">手动发布日期 <select id="daily-target-date"><option value="">正在加载可发布日期…</option></select></label>

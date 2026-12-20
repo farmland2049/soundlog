@@ -10,6 +10,8 @@ import subprocess
 import threading
 import time
 import soundlog_daily_runner as daily_runner
+import fod_overview
+import fod_search
 from launch_soundlog import WORKBENCH_VERSION
 from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, meeting_refiner, mount_trigger, product_view, question_runner, workbench_view
 from soundlog_memory.fod_worklog import WorkLogWorkbench
@@ -77,6 +79,7 @@ def markdown_html(text):
 def handler(root,token):
  pipeline=Pipeline(root);root=pipeline.root;prefix='/'+token
  fod_worklog=WorkLogWorkbench(pipeline.notes,pipeline.home,workspace=pipeline.code.parents[1])
+ scan_lock=threading.Lock()
  run_lock=threading.Lock()
  answer_lock=threading.Lock()
  question_lock=threading.Lock()
@@ -282,6 +285,16 @@ def handler(root,token):
     if path.startswith(prefix+'/api/fod/'):
      params=parse_qs(url.query)
      param=lambda key:params.get(key,[''])[0]
+     if path==prefix+'/api/fod/storage':
+      scan=param('scan')=='1'
+      if scan and not scan_lock.acquire(blocking=False):
+       self.reply(409,{'error':'正在统计，请稍后再试。'});return
+      try:self.reply(200,fod_overview.storage(pipeline,scan))
+      finally:
+       if scan:scan_lock.release()
+      return
+     if path==prefix+'/api/fod/tasks':
+      self.reply(200,fod_overview.tasks(pipeline));return
      if path==prefix+'/api/fod/months':
       self.reply(200,{'months':fod_worklog.months()});return
      if path==prefix+'/api/fod/month':
@@ -503,6 +516,17 @@ def handler(root,token):
     except (BrokenPipeError,ConnectionResetError):pass
   def do_POST(self):
    if not self.allowed():self.send_error(404);return
+   # This read-only POST keeps queries out of URLs. Each source checks
+   # its own location. All writing endpoints still require check_location.
+   if urlsplit(self.path).path==prefix+'/api/fod/work-search':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if self.headers.get_content_type()!='application/json' or not 0<length<=1024:
+      raise ValueError()
+     result=fod_search.search(pipeline,json.loads(self.rfile.read(length)))
+    except fod_overview.ERRORS:
+     self.reply(400,{'error':'请仅输入工作关键词。'});return
+    self.reply(200,result);return
    try:pipeline.check_location()
    except (OSError,ValueError,KeyError):
     self.reply(409,{'error':'数据目录失联或已切换，请检查位置并重启工作台。'});return
@@ -595,7 +619,10 @@ def handler(root,token):
      request=json.loads(self.rfile.read(length))
      if not isinstance(request,dict):raise ValueError('每日发布请求无效')
      with daily_control_lock:
-      if daily_status()['running']:
+      status=daily_status()
+      if status.get('schedulerIssue'):
+       self.reply(409,{'error':'未能确认定时状态，请重新读取后再试。'});return
+      if status['running']:
        self.reply(409,{'error':'已有每日发布正在运行'});return
       if request.get('action')=='run' and set(request) in ({'action'},{'action','date'}):
        if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')

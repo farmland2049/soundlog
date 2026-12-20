@@ -913,6 +913,7 @@ const dailyStatus=document.querySelector('#daily-run-status');
 const dailyDetails=document.querySelector('#daily-run-details');
 const dailyFeedback=document.querySelector('#daily-settings-status');
 const deliveryStates={
+ unknown:'运行状态未核实',
  published:'已发布', reused:'已核对现有成果', repaired:'已补齐发布',
  reused_source_unreadable:'已保留现有成果', no_sources:'当天没有可用资料',
  no_substantive_input:'当天没有需要整理的内容', failed:'发布失败', interrupted:'上次发布中断',
@@ -923,7 +924,7 @@ const dailyRetry=document.querySelector('#daily-retry');
 const dailyCheckLog=document.querySelector('#daily-check-log');
 const dailyLogResult=document.querySelector('#daily-log-result');
 const logStates={available:'有当天记录',no_entries:'可读取，当天无条目',missing:'文件不存在',unreadable:'文件不可读'};
-let dailyLogMismatch=false, savedDailyTime, savedDailyEnabled, dailyReadId=0;
+let schedulerIssue=null, dailyLogMismatch=false, savedDailyTime, savedDailyEnabled, dailyReadId=0;
 let dailyPoll, dailyReady=false, dailyUpdating=false, dailyRunning=false, dailyScanning=false, savedDailyCLI;
 
 async function publishingRequest(body) {
@@ -935,7 +936,7 @@ async function publishingRequest(body) {
 }
 
 function dailyControls() {
- const locked=!dailyReady||dailyUpdating||dailyRunning||dailyScanning;
+ const locked=!dailyReady||dailyUpdating||dailyRunning||dailyScanning||Boolean(schedulerIssue);
  const changed=dailyLogMismatch||dailyCLI.value!==savedDailyCLI||dailyTime.value!==savedDailyTime||dailyEnabled.checked!==savedDailyEnabled;
  const unavailable=!dailyCLI.value||dailyCLI.selectedOptions[0]?.disabled;
  for(const item of [dailyEnabled,dailyTime,dailyCLI])item.disabled=locked;
@@ -943,7 +944,7 @@ function dailyControls() {
  dailyDate.disabled=dailyRunning||dailyUpdating;
  dailyRun.disabled=locked||changed||unavailable||!dailyDate.value;
  if(!dailyRunning)dailyRun.textContent=dailyDate.value?'发布 '+dailyDate.value+' 成果':'请选择发布日期';
- dailyChanges.hidden=!dailyReady||!changed;
+ dailyChanges.hidden=!dailyReady||Boolean(schedulerIssue)||!changed;
  scanDailyCLIs.disabled=locked;
 }
 
@@ -960,14 +961,18 @@ function setPublishingCLIOptions(agents, selected) {
 
 function showDailyStatus(result, loadSettings) {
  dailyLogMismatch=Boolean(result.logPathMismatch);
- if(loadSettings){
-  dailyEnabled.checked=result.enabled;
+ const previousIssue=schedulerIssue;
+ schedulerIssue=result.schedulerIssue||null;
+ dailyEnabled.indeterminate=Boolean(schedulerIssue);
+ if(loadSettings||previousIssue!==schedulerIssue){
+  dailyEnabled.checked=Boolean(result.enabled);
   dailyTime.value=result.time;
   savedDailyCLI=result.cli;
   savedDailyTime=result.time;
-  savedDailyEnabled=result.enabled;
+  savedDailyEnabled=Boolean(result.enabled);
   const engine=result.cliOptions.find(agent=>agent.id===result.cli)?.label||result.cli;
-  dailySchedule.textContent=result.enabled?'已启用 · 每天 '+result.time+' · '+engine:'定时已关闭 · 手动发布使用 '+engine;
+  const cause={empty:'调度服务返回空内容',invalid:'调度响应无法识别',timeout:'调度服务超时',unavailable:'调度服务无法访问',failed:'调度查询失败',config:'任务与设置不一致'};
+  dailySchedule.textContent=schedulerIssue?'未能确认定时状态，'+cause[schedulerIssue]+'。仍可选择日期核对资料。保存和发布已暂停，请重新读取设置。':result.enabled?'已启用 · 每天 '+result.time+' · '+engine:'定时已关闭 · 手动发布使用 '+engine;
   setPublishingCLIOptions(result.cliOptions,savedDailyCLI);
  }
  if(loadSettings || !dailyDate.value || requestedDailyDate){
@@ -981,6 +986,7 @@ function showDailyStatus(result, loadSettings) {
    return new Option(d+label,d);
   }));
   dailyDate.value=available.includes(previous)?previous:result.targetDate;
+  dailyLogResult.hidden=true;
   requestedDailyDate=null;
  }
  dailyReady=true;
@@ -996,10 +1002,10 @@ function showDailyStatus(result, loadSettings) {
   details.push(last.trigger==='scheduled'?'定时触发':'手动触发');
  }else dailyStatus.textContent='暂无发布回执';
  if(!result.running && last?.unreadableCount){
-  details.push('发布时未能读取 '+(last.unreadableFiles?.join('、')||last.unreadableCount+' 项来源'));
+  details.push('启动预检未能读取 '+(last.unreadableFiles?.join('、')||last.unreadableCount+' 项来源'));
  }
  if(!result.running && last?.workLogState && last.workLogState!=='unreadable'){
-  details.push('工作日志'+logStates[last.workLogState]);
+  details.push('预检工作日志'+logStates[last.workLogState]);
  }
  if(!result.running && last?.engine){
   const engine=result.cliOptions.find(agent=>agent.id===last.engine);
@@ -1008,13 +1014,13 @@ function showDailyStatus(result, loadSettings) {
  if(!result.running && last?.error)details.push(last.error);
  const late=Object.entries(result.sourceChanges||{}).filter(([,row])=>row.added);
  if(late.length)details.push('上次取材后日结有新增，可选择日期核对并补发。'+late.map(([day,row])=>day+' 新增 '+row.added+' 条').join('，'));
- if(dailyLogMismatch)details.push('后台日志仍指向其他目录，请保存发布设置以更新位置。');
+ if(dailyLogMismatch&&!schedulerIssue)details.push('后台日志仍指向其他目录，请保存发布设置以更新位置。');
  if(Object.values(result.sourceChanges||{}).some(row=>row.reason==='memory_unavailable'))details.push('记忆目录不可用，未核对日结。请检查数据位置后重启工作台。');
  else if(Object.values(result.sourceChanges||{}).some(row=>row.unavailable))details.push('部分日期无法核对日结');
  dailyDetails.textContent=details.join(' · ');
  dailyDetails.hidden=!details.length;
  if(result.running)dailyRun.textContent='发布中…';
- dailyRetry.hidden=true;
+ dailyRetry.hidden=!schedulerIssue;
  clearTimeout(dailyPoll);
  if(result.running&&settingsDialog.open)dailyPoll=setTimeout(()=>awaitDailyStatus(false),2500);
 }
@@ -1048,14 +1054,14 @@ async function awaitDailyStatus(loadSettings=true) {
 }
 
 async function updateDaily(body, feedback) {
- if(!dailyReady||dailyUpdating||dailyRunning)return;
+ if(!dailyReady||dailyUpdating||dailyRunning||schedulerIssue)return;
  dailyUpdating=true;
  dailyControls();
  dailyFeedback.hidden=true;
  try{
   const result=await publishingRequest(body);
   showDailyStatus(result,body.action!=='run');
-  dailyFeedback.textContent=feedback(result);
+  dailyFeedback.textContent=result.schedulerIssue?'操作后的定时状态尚未核实，请重新读取。':feedback(result);
   dailyFeedback.hidden=false;
  }catch(error){
   dailyFeedback.textContent=error.message;
@@ -1074,19 +1080,34 @@ dailyForm.oninput=()=>{dailyFeedback.hidden=true;dailyControls()};
 dailyForm.onchange=dailyControls;
 dailyRetry.onclick=()=>awaitDailyStatus();
 dailyCheckLog.onclick=async()=>{
+ const day=dailyDate.value;
  dailyCheckLog.disabled=true;
  dailyLogResult.hidden=false;
- dailyLogResult.textContent='正在检查工作日志…';
+ dailyLogResult.textContent='正在核对当天资料…';
  try{
-  const response=await fetch(base+'/api/daily-publishing/work-log?date='+encodeURIComponent(dailyDate.value),{cache:'no-store'});
+  const response=await fetch(base+'/api/daily-publishing/work-log?date='+encodeURIComponent(day),{cache:'no-store'});
+  if(!response.ok)throw new Error();
   const result=await response.json();
-  if(!response.ok)throw Error(result.error||'检查失败');
-  dailyLogResult.textContent='当前检查 · '+result.date+' · '+result.file+' · '+logStates[result.state];
-  if(result.ledger?.added)dailyLogResult.textContent+='。上次取材后日结新增 '+result.ledger.added+' 条。';
-  if(result.ledger?.reason==='memory_unavailable')dailyLogResult.textContent+='。记忆目录不可用，未核对日结。';
-  else if(result.ledger?.unavailable)dailyLogResult.textContent+='。无法核对日结。';
-  if(result.state==='unreadable')dailyLogResult.textContent+='。请检查坚果云文件是否已下载，以及工作台的文件访问权限。';
- }catch(error){dailyLogResult.textContent='检查失败。'+error.message}
+  if(dailyDate.value!==day||result.date!==day)return;
+  const states={...logStates,unknown:'无记录',offline:'记忆库不可用',invalid:'校验失败'};
+  const errors={folder:'未能定位日志目录',permission:'权限不足',encoding:'编码错误',io:'读取错误'};
+  const label=(state,info)=>errors[info?.reason] ? errors[info.reason]+(info.errno?' ('+info.errno+')':'') : states[state];
+  const archive={unknown:'没有本机索引',absent:'索引中无当天录音',unlisted:'有记忆来源，本机索引无此日',unsynced:'有本机归档，未同步',synced:'与记忆库一致',different:'与记忆库内容或路径不同',local_only:'有归档，记忆来源无法核对',invalid:'无法校验本机归档'};
+  const lines=[day+' · 预检 → 最近完成的取材 → 现在'];
+  if(result.precheckedAt)lines.push('预检时间 '+result.precheckedAt.slice(0,16).replace('T',' '));
+  for(const [key,title] of [['audio','录音素材'],['workLedger','工作日结'],['workLog','工作日志']]){
+   const row=result.sources[key];
+   const changes=[];
+   for(const [field,verb] of [['added','新增'],['edited','修改'],['removed','减少']]){
+    if(row[field])changes.push(verb+' '+row[field]+' 条');
+   }
+   lines.push(title+'　'+label(row.precheck,row.precheckError)+' → '+states[row.analysis]+' → '+label(row.now,row.error)
+    +(row.changed?'。'+(changes.join('、')||'与取材时不同'):''));
+  }
+  lines.push('本机录音归档 · '+archive[result.archive]);
+  lines.push('取材快照不代表正文已采用。核对不会重新发布。');
+  dailyLogResult.textContent=lines.join('\n');
+ }catch{if(day===dailyDate.value)dailyLogResult.textContent='核对失败，请检查资料位置。'}
  finally{dailyCheckLog.disabled=false}
 };
 async function scanPublishingCLIs(verify=false) {
@@ -1140,7 +1161,7 @@ async function scanPublishingCLIs(verify=false) {
  }finally{dailyScanning=false;dailyControls()}
 }
 scanDailyCLIs.onclick=()=>scanPublishingCLIs();
-dailyDate.onchange=dailyControls;
+dailyDate.onchange=()=>{dailyLogResult.hidden=true;dailyControls()};
 dailyRun.onclick=async ()=>{await updateDaily({action:'run',date:dailyDate.value},()=> '已提交发布。关闭窗口后任务继续运行，可点击「查看实时终端监控」跟踪进展。');void checkRun();if(!publishMonitorPanel?.hidden)void pollPublishLive();};
 settingsDialog.addEventListener('close',()=>{dailyReadId++;clearTimeout(dailyPoll)});
 

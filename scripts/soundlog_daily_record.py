@@ -18,20 +18,24 @@ def work_section(text, day):
                         if date == day)
 
 
-def source(path, transform=None):
+def source(path, transform=None, diagnostic=None):
     try:
         content = path.read_text(encoding='utf-8')
-    except FileNotFoundError:
-        return {'path': str(path), 'state': 'missing'}
-    except (OSError, UnicodeError):
-        return {'path': str(path), 'state': 'unreadable'}
+    except (OSError, UnicodeError) as exc:
+        missing = isinstance(exc, FileNotFoundError)
+        if diagnostic is not None:
+            diagnostic['reason'] = ('missing' if missing else 'permission' if isinstance(exc, PermissionError)
+                                    else 'encoding' if isinstance(exc, UnicodeError) else 'io')
+            if isinstance(exc, OSError):
+                diagnostic['errno'] = exc.errno
+        return {'path': str(path), 'state': 'missing' if missing else 'unreadable'}
     if transform:
         content = transform(content)
     return {'path': str(path), 'state': 'available' if content.strip() else 'no_entries',
             'content': content}
 
 
-def prepare(notes, work_log, day):
+def audio_source(notes, day):
     try:
         path, archive = read_sources(notes, day)
         audio = {'state': 'available', 'path': str(path), 'fingerprint': archive['fingerprint'],
@@ -39,9 +43,17 @@ def prepare(notes, work_log, day):
     except FileNotFoundError:
         audio = {'state': 'no_entries'}
 
-    def strip_generated(body):
-        pattern = r'^## 综合记录[ \t]*\r?\n(?:[ \t]*\r?\n)*' + re.escape(BEGIN)
-        return re.sub(pattern + '.*?' + re.escape(END), '', body, flags=re.M | re.S).rstrip() + '\n'
+    return audio
+
+
+def strip_generated(body):
+    pattern = r'^## 综合记录[ \t]*\r?\n(?:[ \t]*\r?\n)*' + re.escape(BEGIN)
+    return re.sub(pattern + '.*?' + re.escape(END), '', body, flags=re.M | re.S).rstrip() + '\n'
+
+
+def prepare(notes, work_log, day, diagnostics=None):
+    audio = audio_source(notes, day)
+    diagnostics = {} if diagnostics is None else diagnostics
     month = work_log / (day[:7].replace('-', '') + '.md')
     events = notes / '长期记忆/事件'
     ledger_path = notes / '工作日结' / (day + '.md')
@@ -49,9 +61,9 @@ def prepare(notes, work_log, day):
     summary_path = ledger_path if ledger_path.exists() or not daily_path.exists() else daily_path
     return {'date': day, 'audio': audio,
             'dailySummary': source(summary_path, strip_generated),
-            'workLedger': source(ledger_path, strip_generated),
+            'workLedger': source(ledger_path, strip_generated, diagnostics.setdefault('workLedger', {})),
             'events': [source(event) for event in sorted(events.glob(f'{day}*.md'))],
-            'workLog': source(month, lambda body: work_section(body, day))}
+            'workLog': source(month, lambda body: work_section(body, day), diagnostics.setdefault('workLog', {}))}
 
 
 def main():

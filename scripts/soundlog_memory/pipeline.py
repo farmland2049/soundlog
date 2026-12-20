@@ -26,7 +26,7 @@ AUDIO = {'.mp3', '.wav', '.m4a', '.aac', '.flac'}
 
 
 class Pipeline:
-    def __init__(self, root, notes=None):
+    def __init__(self, root, notes=None, *, read_only=False):
         from fod_storage import sound_root
         self.code = Path(root).resolve()
         self.root = sound_root(self.code)
@@ -38,7 +38,8 @@ class Pipeline:
         self.default_memory = self.code.parents[1]/basic_memory_daily.NOTES_PATH.parent if len(self.code.parents)>1 else self.code
         self.notes = basic_memory_daily.notes_root(self.code, notes)
         self.audio_archive = self.root / '产出/每日录音归档'
-        self.home.mkdir(parents=True, exist_ok=True)
+        if not read_only:
+            self.home.mkdir(parents=True, exist_ok=True)
 
     def check_location(self):
         from fod_storage import sound_root, MEMORY, selected
