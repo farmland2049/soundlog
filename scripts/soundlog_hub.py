@@ -11,7 +11,9 @@ import threading
 import time
 import soundlog_daily_runner as daily_runner
 import fod_overview
+import fod_devices
 import fod_search
+import fod_scope
 from launch_soundlog import WORKBENCH_VERSION
 from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, meeting_refiner, mount_trigger, product_view, question_runner, workbench_view
 from soundlog_memory.fod_worklog import WorkLogWorkbench
@@ -79,6 +81,7 @@ def markdown_html(text):
 def handler(root,token):
  pipeline=Pipeline(root);root=pipeline.root;prefix='/'+token
  fod_worklog=WorkLogWorkbench(pipeline.notes,pipeline.home,workspace=pipeline.code.parents[1])
+ scope_editor=fod_scope.Editor(pipeline)
  scan_lock=threading.Lock()
  run_lock=threading.Lock()
  answer_lock=threading.Lock()
@@ -268,7 +271,7 @@ def handler(root,token):
    body=data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode()
    self.send_response(code);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(body)))
    self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer');self.send_header('X-Content-Type-Options','nosniff')
-   self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'self'")
+   self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; frame-ancestors 'self'")
    for hk,hv in (extra_headers or {}).items():
     self.send_header(hk,hv)
    self.end_headers();self.wfile.write(body)
@@ -285,6 +288,10 @@ def handler(root,token):
     if path.startswith(prefix+'/api/fod/'):
      params=parse_qs(url.query)
      param=lambda key:params.get(key,[''])[0]
+     if path==prefix+'/api/fod/reminders':
+      self.reply(200,daily_runner.reminders(pipeline));return
+     if path==prefix+'/api/fod/coverage':
+      self.reply(200,fod_devices.coverage(pipeline));return
      if path==prefix+'/api/fod/storage':
       scan=param('scan')=='1'
       if scan and not scan_lock.acquire(blocking=False):
@@ -294,7 +301,13 @@ def handler(root,token):
        if scan:scan_lock.release()
       return
      if path==prefix+'/api/fod/tasks':
-      self.reply(200,fod_overview.tasks(pipeline));return
+      data=fod_overview.tasks(pipeline)
+      try:
+       engine=daily_runner._configured_cli(daily_runner._agent_config(pipeline))
+       data['engineAvailable']=bool(agent_runner._executable(engine))
+      except fod_overview.ERRORS+(IndexError,):
+       data['engineAvailable']=None
+      self.reply(200,data);return
      if path==prefix+'/api/fod/months':
       self.reply(200,{'months':fod_worklog.months()});return
      if path==prefix+'/api/fod/month':
@@ -516,6 +529,19 @@ def handler(root,token):
     except (BrokenPipeError,ConnectionResetError):pass
   def do_POST(self):
    if not self.allowed():self.send_error(404);return
+   scope_prefix=prefix+'/api/fod/scope/'
+   if urlsplit(self.path).path.startswith(scope_prefix):
+    try:
+     action=urlsplit(self.path).path[len(scope_prefix):]
+     length=int(self.headers.get('Content-Length','0'))
+     if self.headers.get_content_type()!='application/json' or not 0<length<=1536 or self.headers.get('Range'):
+      raise ValueError()
+     result=scope_editor.dispatch(action,json.loads(self.rfile.read(length)))
+    except fod_overview.ERRORS+(IndexError,subprocess.SubprocessError,fod_scope.wave.Error,EOFError):
+     self.reply(409,{'error':'来源不可用、范围已变化或片段无法核实，请重新选择。'});return
+    if action=='clip':self.reply(200,result,'audio/wav')
+    else:self.reply(200,result)
+    return
    # This read-only POST keeps queries out of URLs. Each source checks
    # its own location. All writing endpoints still require check_location.
    if urlsplit(self.path).path==prefix+'/api/fod/work-search':
@@ -523,7 +549,9 @@ def handler(root,token):
      length=int(self.headers.get('Content-Length','0'))
      if self.headers.get_content_type()!='application/json' or not 0<length<=1024:
       raise ValueError()
-     result=fod_search.search(pipeline,json.loads(self.rfile.read(length)))
+     files={}
+     result=fod_search.search(pipeline,json.loads(self.rfile.read(length)),files)
+     if files:result['watch']=scope_editor.issue('watch',files)
     except fod_overview.ERRORS:
      self.reply(400,{'error':'请仅输入工作关键词。'});return
     self.reply(200,result);return
@@ -624,6 +652,12 @@ def handler(root,token):
        self.reply(409,{'error':'未能确认定时状态，请重新读取后再试。'});return
       if status['running']:
        self.reply(409,{'error':'已有每日发布正在运行'});return
+      if request.get('action')=='retry' and set(request)=={'action','retry'}:
+       try:
+        manual_daily,manual_daily_date=fod_overview.retry_daily(pipeline,request['retry'],daily_runner.start_manual)
+       except fod_overview.ERRORS+(subprocess.SubprocessError,StopIteration):
+        self.reply(409,{'error':'任务已变化、正在处理或发布入口不可用，请刷新状态。'});return
+       self.reply(202,{'accepted':True});return
       if request.get('action')=='run' and set(request) in ({'action'},{'action','date'}):
        if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')
        day=request.get('date')

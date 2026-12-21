@@ -1,0 +1,176 @@
+{
+  "fixture": "synthetic",
+  "time": "2026-12-21T10:58:08.929427+08:00",
+  "complete": true,
+  "passed": 34,
+  "failed": 0,
+  "assertions": [
+    {
+      "name": "首页迟到提醒",
+      "passed": true
+    },
+    {
+      "name": "重复打开仅有一条提醒",
+      "passed": true
+    },
+    {
+      "name": "点击后核对同一天",
+      "passed": true
+    },
+    {
+      "name": "模型程序失联时不开放重试",
+      "passed": true
+    },
+    {
+      "name": "未登记设备时九类均不放行",
+      "passed": true
+    },
+    {
+      "name": "soundlog 仅出现可确认的片段",
+      "passed": true
+    },
+    {
+      "name": "soundlog 无默认授权",
+      "passed": true
+    },
+    {
+      "name": "确认 soundlog",
+      "passed": true
+    },
+    {
+      "name": "farmersmemory 仅出现可确认的片段",
+      "passed": true
+    },
+    {
+      "name": "farmersmemory 无默认授权",
+      "passed": true
+    },
+    {
+      "name": "确认 farmersmemory",
+      "passed": true
+    },
+    {
+      "name": "farmland 仅出现可确认的片段",
+      "passed": true
+    },
+    {
+      "name": "farmland 无默认授权",
+      "passed": true
+    },
+    {
+      "name": "确认 farmland",
+      "passed": true
+    },
+    {
+      "name": "图形授权后排除私人词",
+      "passed": true,
+      "observed": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "图形授权后排除未分类词",
+      "passed": true,
+      "observed": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "三路结果与页面一致",
+      "passed": true,
+      "observed": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "实际播放器接收的音频逐采样核对",
+      "passed": true
+    },
+    {
+      "name": "实际播放器仅有一秒",
+      "passed": true,
+      "observed": {
+        "http": 200,
+        "header": "16044",
+        "browserBody": 0,
+        "duration": 1,
+        "apiLength": 16044
+      }
+    },
+    {
+      "name": "同一片段接口逐采样核对",
+      "passed": true
+    },
+    {
+      "name": "篡改片段范围被拒绝",
+      "passed": true
+    },
+    {
+      "name": "拒绝自选字节范围",
+      "passed": true
+    },
+    {
+      "name": "向片段两端外拖动仍限于片内",
+      "passed": true,
+      "observed": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "另一窗口展开结果及播放器已清除",
+      "passed": true
+    },
+    {
+      "name": "旧播放请求失效",
+      "passed": true
+    },
+    {
+      "name": "改写的日结未被重新授权",
+      "passed": true
+    },
+    {
+      "name": "旧请求不回填撤回的内容",
+      "passed": true
+    },
+    {
+      "name": "撤回后重新检索为空",
+      "passed": true
+    },
+    {
+      "name": "模拟唤醒后刷新导入回执",
+      "passed": true
+    },
+    {
+      "name": "双窗口只接受一次重试",
+      "passed": true,
+      "observed": [
+        202,
+        409
+      ]
+    },
+    {
+      "name": "已删除的迟到条目不再提示",
+      "passed": true
+    },
+    {
+      "name": "页面脚本无异常",
+      "passed": true,
+      "observed": []
+    },
+    {
+      "name": "双窗口只调用一次模拟发布且日期正确",
+      "passed": true
+    },
+    {
+      "name": "授权清单已撤回",
+      "passed": true
+    }
+  ]
+}

@@ -74,16 +74,16 @@ def precheck(pipeline, day):
     try:
         receipt = json.loads((pipeline.home/'daily-runs'/(day+'.json')).read_text())
         if receipt['date'] != day:
-            return {}, None
+            return {}, None, {}
         start = receipt.get('precheck', {'workLog': {'state': receipt.get('workLogState')}})
         stamp = receipt.get('precheckedAt')
-        return start if isinstance(start, dict) else {}, datetime.fromisoformat(stamp).isoformat() if stamp else None
+        return start if isinstance(start, dict) else {}, datetime.fromisoformat(stamp).isoformat() if stamp else None, receipt
     except ERRORS:
-        return {}, None
+        return {}, None, {}
 
 
 def diagnostics(row):
-    if not isinstance(row, dict) or row.get('reason') not in ('permission', 'missing', 'encoding', 'io'):
+    if not isinstance(row, dict) or row.get('reason') not in ('permission', 'missing', 'encoding', 'io', 'empty_section', 'no_heading'):
         return {}
     result = {'reason': row['reason']}
     if isinstance(row.get('errno'), int):
@@ -92,13 +92,18 @@ def diagnostics(row):
 
 
 def compare(pipeline, day, month):
-    start, stamp = precheck(pipeline, day)
+    start, stamp, receipt = precheck(pipeline, day)
+    mode = 'latest'
     try:
         old = snapshot(pipeline, day)
+        if old and receipt.get('analysisKey') == digest(old) and receipt.get('state') in (
+                'published','repaired','reused','reused_source_unreadable'):
+            if receipt.get('analysisMode') in ('published','reused'):
+                mode = receipt['analysisMode']
     except ERRORS:
         old = {kind: {'state': 'invalid'} for kind in KINDS}
     log_error, ledger_error = {}, {}
-    current = {'workLog': source(month, lambda text: work_section(text, day), log_error)
+    current = {'workLog': source(month, lambda text: work_section(text, day, log_error), log_error)
                if month else {'state': 'unreadable'}}
     if month is None:
         log_error['reason'] = 'folder'
@@ -133,4 +138,12 @@ def compare(pipeline, day, month):
             row['changed'] = prior['state'] != now['state'] or prior.get(field) != now.get(field)
             if kind == 'workLedger':
                 row.update(ledger_diff(prior.get(field, ''), now.get(field, '')))
-    return {'precheckedAt': stamp, 'sources': rows, 'archive': archive}
+    trigger = receipt.get('trigger')
+    result = {'precheckedAt': stamp, 'sources': rows, 'archive': archive, 'analysisMode': mode,
+              'trigger': trigger if trigger in ('manual','scheduled') else None}
+    if month and isinstance(old.get('workLog'),dict) and old['workLog'].get('path'):
+        result['sameAnalysisFile'] = old['workLog']['path'] == str(month)
+    if month and 'logLocation' in receipt:
+        result['sameLog'] = (receipt['logLocation'] == digest(str(month.parent.resolve()))
+                             and receipt.get('logMonth') == day[:7] and receipt.get('parser') == 'sections-v1')
+    return result

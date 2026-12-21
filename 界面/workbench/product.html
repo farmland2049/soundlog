@@ -204,7 +204,7 @@
   <button type="button" id="fod-hero-enter" class="fod-hero-cue"><span>下翻进入每日简报</span><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
  </div>
 </section>
-<section id="fod-reading" class="fod-flow-section" data-section-view="all"><p id="fod-legacy-history" hidden><a class="fod-secondary" href="debug/#history" target="_blank" rel="noopener">在 Soundlog 调试后台查看文件处理历史 ↗</a></p><div class="intro" id="fod-briefing-start"><p class="fod-chapter-kicker">概览 · 01</p><h1 id="title">每日简报</h1><p id="description">当天的工作进展、生活重点与健康记录。</p></div><section id="content" class="fod-section-body" aria-live="polite">正在打开记录…</section></section>
+<section id="fod-reading" class="fod-flow-section" data-section-view="all"><div id="fod-late" role="status" hidden></div><p id="fod-legacy-history" hidden><a class="fod-secondary" href="debug/#history" target="_blank" rel="noopener">在 Soundlog 调试后台查看文件处理历史 ↗</a></p><div class="intro" id="fod-briefing-start"><p class="fod-chapter-kicker">概览 · 01</p><h1 id="title">每日简报</h1><p id="description">当天的工作进展、生活重点与健康记录。</p></div><section id="content" class="fod-section-body" aria-live="polite">正在打开记录…</section></section>
 <section id="fod-worklog" class="fod-flow-section" data-section-view="worklog" aria-labelledby="fod-worklog-title">
  <div class="fod-worklog-heading"><div><p class="fod-chapter-kicker">概览 · 02</p><h1 id="fod-worklog-title">工作日志</h1>
  <p>按日期回查资料，把有依据的工作补进坚果云日志。</p></div>
@@ -240,6 +240,7 @@
  <button type="button" role="tab" id="fod-tab-farmland" aria-controls="fod-setting-farmland" data-setting="farmland" aria-selected="false" tabindex="-1">Farmland</button>
  <button type="button" role="tab" id="fod-tab-worklog" aria-controls="fod-setting-worklog" data-setting="worklog" aria-selected="false" tabindex="-1">工作日志</button>
  <button type="button" role="tab" id="fod-tab-overview" aria-controls="fod-setting-overview" data-setting="overview" aria-selected="false" tabindex="-1">储存与任务</button>
+ <button type="button" role="tab" id="fod-tab-scope" aria-controls="fod-setting-scope" data-setting="scope" aria-selected="false" tabindex="-1">管理工作范围</button>
  <button type="button" role="tab" id="fod-tab-search" aria-controls="fod-setting-search" data-setting="search" aria-selected="false" tabindex="-1">工作检索</button>
 </div>
 <section id="fod-setting-overview" role="tabpanel" aria-labelledby="fod-tab-overview" hidden>
@@ -247,11 +248,31 @@
   <div class="fod-inline-actions"><h3>储存位置</h3><button class="history-open" id="fod-scan">统计容量</button><button class="history-open" id="fod-refresh">刷新状态</button></div>
   <div id="fod-storage" role="status"></div>
   <p>按各项目备份范围统计逻辑大小。Farmland 只统计知识库及桌面工作区，登记在外的原件另算。</p>
-  <p>独立备份、真实恢复抽验均未核实。12 月 19 日本机副本演练通过。</p>
+  <details id="backup-details">
+   <summary>独立备份与恢复抽验</summary>
+   <p>仅核对回执和清单。2026 年 12 月 19 日的本机演练不计作独立备份。</p>
+   <div id="backup-status" role="status"></div>
+  </details>
   <p>2026 年 12 月 18 日实测 102 份环境声明细。若全部压缩且移除对应原件，预计节省 5.83 GiB。当前已释放量未核实。</p>
  </div>
- <div class="settings-section"><h3>最近任务</h3><div id="fod-tasks" role="status"></div>
+ <div class="settings-section"><h3>最近任务</h3><p id="fod-imports"></p><p id="fod-engine"></p><div id="fod-tasks" role="status"></div>
   <p>仅显示最近回执。处理异常请回到对应应用，核对记录后再决定是否重试。</p>
+ </div>
+</section>
+<section id="fod-setting-scope" role="tabpanel" aria-labelledby="fod-tab-scope" hidden>
+ <div class="settings-section">
+  <h3>管理工作范围</h3>
+  <p>这里会预览本机原文，可能含私人内容。仅确认完整属于工作的片段。混合或无法判断的请跳过。确认录音会允许回听所示时间段。</p>
+  <div class="fod-inline-actions">
+   <select aria-label="片段来源" id="scope-module"><option value="soundlog">录音原话</option><option value="farmersmemory">工作日结</option><option value="farmland">专业资料</option></select>
+   <input aria-label="片段日期" type="date" id="scope-date">
+   <button type="button" class="history-open" id="scope-load">预览来源</button>
+   <button type="button" class="history-open" id="scope-cancel">收起预览</button>
+  </div>
+  <p role="status" id="scope-notice"></p>
+  <div id="scope-preview"></div>
+  <div class="fod-inline-actions"><h3>已确认片段</h3><button type="button" class="history-open" id="scope-clear">撤回全部</button></div>
+  <div id="scope-list"></div>
  </div>
 </section>
 <section id="fod-setting-search" role="tabpanel" aria-labelledby="fod-tab-search" hidden>

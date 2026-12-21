@@ -47,7 +47,14 @@ def verify(pipeline, day):
         note = Path(pipeline.archive_delivery(day, bundle))
         if daily_archive.statuses(pipeline, {day: bundle})[day]['state'] != 'archived':
             raise ValueError('目标日正文未通过正式笔记读回')
-        return {'bundle': bundle, 'noteSHA256': digest_bytes(note)}
+        verified = {'bundle': bundle, 'noteSHA256': digest_bytes(note)}
+        try:
+            sources = daily_sources.snapshot(pipeline, day)
+            if sources:
+                verified['analysisKey'] = digest(sources)
+        except daily_sources.ERRORS:
+            pass  # Never attribute an unverifiable snapshot to this publication.
+        return verified
 
 
 def _cli_command(pipeline, cli, work_log):
@@ -451,6 +458,7 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
     unreadable = []
     work_log_state = None
     precheck = {}
+    previous = None
     started = datetime.now(TIMEZONE).isoformat()
     engine = None
     receipt = pipeline.home/'daily-runs'/f'{day}.json'
@@ -461,7 +469,11 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False):
                   'unreadableSources': unreadable, **fields}
         if work_log_state:
             result['workLogState'] = work_log_state
-            result.update(precheck=precheck, precheckedAt=started)
+            result.update(precheck=precheck, precheckedAt=started,
+                          logMonth=day[:7], logLocation=digest(str(work_log)), parser='sections-v1')
+        if 'analysisKey' in result:
+            result['analysisMode'] = ('reused' if state.startswith('reused') or
+                                      result['analysisKey'] == previous else 'published')
         write_json(receipt, result)
         return result
 
@@ -664,7 +676,7 @@ def source_changes(pipeline, days):
                 raise ValueError('日结路径异常')
             if not ledger.exists() and old['workLedger']['state'] == 'missing':
                 continue
-            current = ledger.read_text(encoding='utf-8')
+            current = daily_sources.strip_generated(ledger.read_text(encoding='utf-8'))
             pattern = r'^<!-- entry:(.+):start -->$'
             before = set(re.findall(pattern, old['workLedger'].get('content', ''), re.M))
             new = set(re.findall(pattern, current, re.M)) - before
@@ -673,6 +685,24 @@ def source_changes(pipeline, days):
         except daily_sources.ERRORS:
             changes[day] = {'unavailable': True}
     return changes
+
+
+def available_days(pipeline):
+    target = (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
+    dates = set(product_view.delivery_days(pipeline.delivery))
+    index = pipeline.audio_archive/'latest.json'
+    if index.exists():
+        dates.update(json.loads(index.read_text())['days'])
+    dates.add(target)
+    return target, sorted(d for d in dates if d <= target and re.fullmatch(r'\d{4}-\d{2}-\d{2}', d))
+
+
+def reminders(pipeline):
+    try:
+        _, dates = available_days(pipeline)
+        return {'changes': source_changes(pipeline, dates[-7:])}
+    except daily_sources.ERRORS:
+        return {'unavailable': True}
 
 
 def schedule_view(pipeline):
@@ -695,20 +725,15 @@ def schedule_view(pipeline):
             last_run['workLogState'] = record['workLogState']
         if last_run.get('state') == 'running' and not running:
             last_run.update(state='unknown' if issue else 'interrupted')
-    target = (datetime.now(TIMEZONE).date() - timedelta(days=1)).isoformat()
-    dates = set(product_view.delivery_days(pipeline.delivery))
-    index = pipeline.audio_archive/'latest.json'
-    if index.exists():
-        dates.update(json.loads(index.read_text())['days'])
-    dates.add(target)
-    changes = source_changes(pipeline, sorted(d for d in dates if d <= target)[-7:])
+    target, dates = available_days(pipeline)
+    changes = source_changes(pipeline, dates[-7:])
     return {'logPathMismatch': log_mismatches(config, pipeline.home/'daily-runs/launchd.log'),
             'sourceChanges': changes, 'schedulerIssue': issue,
             'enabled': None if issue else config is not None and job.returncode == 0, 'time': _clock(config),
             'cli': _configured_cli(config),
             'cliOptions': agent_runner.cli_options(),
             'running': running, 'lastRun': last_run,
-            'targetDate': target, 'availableDates': sorted(d for d in dates if d<=target)[::-1]}
+            'targetDate': target, 'availableDates': dates[::-1]}
 
 
 def _work_log(config):

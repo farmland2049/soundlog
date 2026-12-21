@@ -1042,3 +1042,11 @@ body.fod-hero-visible .fod-publish-pill[data-health="failed"] {
 #fod-matches summary { cursor:pointer; color:var(--fod-night); }
 .fod-scope { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0; padding:10px; border:1px solid var(--fod-line); border-radius:7px; }
 .fod-scope label { font-size:14px; }
+#fod-late:not([hidden]), #scope-list .fod-info-row > div { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+#scope-preview .fod-info-row, #scope-list .fod-info-row { gap:10px; }
+#scope-preview p, #scope-list p { margin:0; line-height:1.65; white-space:pre-wrap; }
+#scope-preview .history-open { justify-self:start; }
+#scope-preview > button { display:block; text-align:left; margin-block:6px; max-width:100%; overflow-wrap:anywhere; }
+#scope-notice { min-height:1.5em; }
+#scope-date, #scope-module { padding:7px; border:1px solid var(--fod-line); border-radius:6px; }
+#fod-matches audio { max-width:100%; display:block; }

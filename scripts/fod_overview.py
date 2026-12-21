@@ -1,4 +1,4 @@
-"""Read-only adapters. No calls to modules' launch, recovery or write paths."""
+"""Storage and task status with an explicit, guarded daily retry action."""
 from datetime import date, datetime
 import fcntl
 import json
@@ -8,16 +8,10 @@ from zoneinfo import ZoneInfo
 
 import fod_storage as st
 
-ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError)
+from soundlog_memory.cold_media import ERRORS, local
+
 ZONE = ZoneInfo('Asia/Shanghai')
 MODULES = (st.SOUND, st.MEMORY, st.FARM)
-
-
-def local(root, relative):
-    path = root/relative
-    if not path.is_relative_to(root) or path.resolve() != path:
-        raise ValueError('路径超出范围或含链接')
-    return path
 
 
 def location(pipeline, module):
@@ -153,6 +147,55 @@ def tasks(pipeline):
             if 'time' not in row:
                 row['modified'] = datetime.fromtimestamp(path.stat().st_mtime, ZONE).isoformat(timespec='seconds')
             row['state'] = classify(kind, data, path)
+            if kind=='daily' and row['state']=='failed' and row['date']<datetime.now(ZONE).date().isoformat():
+                key = retry_key(path)
+                if not local(pipeline.home,'retry-'+key+'.json').exists():
+                    row['retry'] = key
         except ERRORS:
             continue
-    return {'tasks': result}
+    return {'tasks': result,'imports':import_status(pipeline)}
+
+
+def import_status(pipeline):
+    try:
+        root = location(pipeline,st.SOUND)
+        path = local(root,'记忆库/运行/自动管线/audio-import-receipt.json')
+        if not path.exists():
+            return {'state':'none'}
+        data = st.read(path)
+        counters = {k:data[k] for k in ('copied','duplicates','skipped')}
+        if any(type(n) is not int or n<0 for n in counters.values()):
+            raise ValueError()
+        return {'state':'pending' if data.get('waiting') else 'partial' if counters['skipped'] else 'success',
+                'date':date.fromisoformat(data['date']).isoformat(),**counters}
+    except ERRORS:
+        return {'state':'invalid'}
+
+
+def retry_key(path):
+    from soundlog_memory.evidence import digest
+    return digest([path.name,path.stat().st_mtime_ns,st.sha(path)])
+
+
+def retry_daily(pipeline,token,start):
+    """Only retry a still-current failed daily receipt, once across hub processes."""
+    import subprocess
+    pipeline.check_location()
+    if not pipeline.notes or not pipeline.notes.is_dir():
+        raise ValueError('日结目录不可用')
+    with local(pipeline.home,'retry.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        daily = next(item for item in tasks(pipeline)['tasks'] if item['kind']=='daily')
+        if (not isinstance(token,str) or token!=daily.get('retry') or
+                busy(local(pipeline.home,'daily-delivery.lock')) or busy(local(pipeline.home,'pipeline.lock'))):
+            raise ValueError('任务已变化或已有任务运行')
+        if pipeline.state().get('state')!='idle':
+            raise ValueError('请先处理未完成的任务')
+        marker = local(pipeline.home,'retry-'+token+'.json')
+        with marker.open('x') as stream:
+            json.dump({'date':daily['date']},stream)
+        try:
+            return start(pipeline,daily['date']),daily['date']
+        except ERRORS+(subprocess.SubprocessError,):
+            marker.unlink(missing_ok=True)
+            raise

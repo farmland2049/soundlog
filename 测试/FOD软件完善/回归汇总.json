@@ -1,0 +1,38 @@
+{
+  "ProductTests": {
+    "tests": 219
+  },
+  "MemoryTests": {
+    "tests": 69
+  },
+  "SceneTests": {
+    "tests": 24
+  },
+  "storage": {
+    "tests": 8
+  },
+  "rehearsal": {
+    "tests": 5
+  },
+  "followup": {
+    "tests": 6
+  },
+  "cold": {
+    "tests": 7
+  },
+  "scheduler": {
+    "tests": 2
+  },
+  "stage": {
+    "tests": 11
+  },
+  "browser-v13": {
+    "assertions": 107
+  },
+  "browser-v14": {
+    "assertions": 34
+  },
+  "totalPython": 351,
+  "completedAt": "2026-12-21T10:58:08+08:00",
+  "fixture": "isolated"
+}

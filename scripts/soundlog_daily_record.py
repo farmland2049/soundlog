@@ -13,9 +13,11 @@ BEGIN = '<!-- soundlog:combined:start -->'
 END = '<!-- soundlog:combined:end -->'
 
 
-def work_section(text, day):
-    return '\n\n'.join(text[start:end].strip() for date, _, start, end in sections(text, day[:4])
-                        if date == day)
+def work_section(text, day, diagnostic=None):
+    entries = [text[start:end].strip() for date, _, start, end in sections(text, day[:4]) if date == day]
+    if diagnostic is not None and not any(entries):
+        diagnostic['reason'] = 'empty_section' if entries else 'no_heading'
+    return '\n\n'.join(entries)
 
 
 def source(path, transform=None, diagnostic=None):
@@ -54,6 +56,7 @@ def strip_generated(body):
 def prepare(notes, work_log, day, diagnostics=None):
     audio = audio_source(notes, day)
     diagnostics = {} if diagnostics is None else diagnostics
+    log_error = diagnostics.setdefault('workLog', {})
     month = work_log / (day[:7].replace('-', '') + '.md')
     events = notes / '长期记忆/事件'
     ledger_path = notes / '工作日结' / (day + '.md')
@@ -63,7 +66,7 @@ def prepare(notes, work_log, day, diagnostics=None):
             'dailySummary': source(summary_path, strip_generated),
             'workLedger': source(ledger_path, strip_generated, diagnostics.setdefault('workLedger', {})),
             'events': [source(event) for event in sorted(events.glob(f'{day}*.md'))],
-            'workLog': source(month, lambda body: work_section(body, day), diagnostics.setdefault('workLog', {}))}
+            'workLog': source(month, lambda body: work_section(body, day, log_error), log_error)}
 
 
 def main():

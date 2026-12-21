@@ -881,13 +881,14 @@ refreshGarmin();
 
 const settingsDialog=document.querySelector('#settings-dialog'),settingsStatus=document.querySelector('#settings-status');
 document.querySelector('#open-settings').addEventListener('click',()=>window.fod.settings('soundlog'));
+let openingDaily;
 async function loadSoundlogSettings(){
  settingsStatus.textContent='';
  dailyFeedback.hidden=true;
  dailyLogResult.hidden=true;
  cliScanResults.hidden=true;
  cliScanStatus.hidden=true;
- if(!dailyUpdating)void awaitDailyStatus();
+ if(!dailyUpdating)openingDaily=awaitDailyStatus();
  try{const r=await fetch(base+'/api/audio-sources');if(!r.ok)throw Error('读取失败');const s=await r.json();document.querySelector('#sources-form button[type="submit"]').disabled=false;document.querySelector('#source-memos').checked=s.voiceMemos;document.querySelector('#source-auto-mount').checked=Boolean(s.autoProcessOnMount);document.querySelector('#source-directories').value=s.directories.join('\n');const history=await fetch(base+'/api/audio-imports');if(history.ok){const last=await history.json();if(last.date)settingsStatus.textContent='最近检查：导入 '+last.copied+' 份，重复 '+last.duplicates+' 份，跳过 '+last.skipped+' 份。'}}
  catch{settingsStatus.textContent='读取设置失败，请关闭后重试。';document.querySelector('#sources-form button[type="submit"]').disabled=true}
 }
@@ -1079,8 +1080,39 @@ dailyForm.onsubmit=event=>{
 dailyForm.oninput=()=>{dailyFeedback.hidden=true;dailyControls()};
 dailyForm.onchange=dailyControls;
 dailyRetry.onclick=()=>awaitDailyStatus();
+let reminderSeq=0, compareSeq=0;
+async function refreshReminders(){
+ const id=++reminderSeq;
+ const box=document.querySelector('#fod-late');
+ try{
+  const response=await fetch(base+'/api/fod/reminders',{cache:'no-store'});
+  const result=await response.json();
+  if(id!==reminderSeq)return;
+  if(!response.ok||result.unavailable)throw Error();
+  box.replaceChildren();
+  for(const [day,row] of Object.entries(result.changes).reverse()){
+   const button=el('button',day+(row.added?' · 取材后日结新增 '+row.added+' 条，查看差异':' · 日结未核对，检查来源'),'history-open');
+   button.type='button';
+   button.onclick=async()=>{
+    requestedDailyDate=day;
+    window.fod.settings('soundlog');
+    await openingDaily;
+    if(settingsDialog.open&&dailyReady&&dailyDate.value===day){
+     await dailyCheckLog.onclick();
+     if(settingsDialog.open)dailyLogResult.scrollIntoView({block:'nearest'});
+    }
+   };
+   box.append(button);
+  }
+  box.hidden=!box.childElementCount;
+ }catch{if(id===reminderSeq){box.hidden=false;box.textContent='暂未核对日结，请稍后刷新。'}}
+}
+document.querySelector('#refresh')?.addEventListener('click',refreshReminders);
+window.addEventListener('pageshow',refreshReminders);
+window.addEventListener('focus',refreshReminders);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshReminders()});
 dailyCheckLog.onclick=async()=>{
- const day=dailyDate.value;
+ const day=dailyDate.value,id=++compareSeq;
  dailyCheckLog.disabled=true;
  dailyLogResult.hidden=false;
  dailyLogResult.textContent='正在核对当天资料…';
@@ -1088,12 +1120,16 @@ dailyCheckLog.onclick=async()=>{
   const response=await fetch(base+'/api/daily-publishing/work-log?date='+encodeURIComponent(day),{cache:'no-store'});
   if(!response.ok)throw new Error();
   const result=await response.json();
-  if(dailyDate.value!==day||result.date!==day)return;
+  if(id!==compareSeq||dailyDate.value!==day||result.date!==day)return;
   const states={...logStates,unknown:'无记录',offline:'记忆库不可用',invalid:'校验失败'};
-  const errors={folder:'未能定位日志目录',permission:'权限不足',encoding:'编码错误',io:'读取错误'};
+  const errors={no_heading:'未匹配当天日期标题',empty_section:'当天标题下没有正文',folder:'未能定位日志目录',permission:'权限不足',encoding:'编码错误',io:'读取错误'};
   const label=(state,info)=>errors[info?.reason] ? errors[info.reason]+(info.errno?' ('+info.errno+')':'') : states[state];
   const archive={unknown:'没有本机索引',absent:'索引中无当天录音',unlisted:'有记忆来源，本机索引无此日',unsynced:'有本机归档，未同步',synced:'与记忆库一致',different:'与记忆库内容或路径不同',local_only:'有归档，记忆来源无法核对',invalid:'无法校验本机归档'};
   const lines=[day+' · 预检 → 最近完成的取材 → 现在'];
+  lines.push(({published:'已关联本轮发布快照',reused:'本轮沿用旧取材',latest:'仅显示最近快照，未关联到本轮'})[result.analysisMode]);
+  if(result.sameLog!==undefined)lines.push(result.sameLog?'预检和当前日志位置、月份、解析规则相同':'日志位置、月份或解析规则不同');
+  if(result.sameAnalysisFile!==undefined)lines.push(result.sameAnalysisFile?'取材和当前日志文件路径相同':'取材和当前日志文件路径不同');
+  if(result.trigger)lines.push(result.trigger==='scheduled'?'定时运行':'手动运行');
   if(result.precheckedAt)lines.push('预检时间 '+result.precheckedAt.slice(0,16).replace('T',' '));
   for(const [key,title] of [['audio','录音素材'],['workLedger','工作日结'],['workLog','工作日志']]){
    const row=result.sources[key];
@@ -1107,8 +1143,8 @@ dailyCheckLog.onclick=async()=>{
   lines.push('本机录音归档 · '+archive[result.archive]);
   lines.push('取材快照不代表正文已采用。核对不会重新发布。');
   dailyLogResult.textContent=lines.join('\n');
- }catch{if(day===dailyDate.value)dailyLogResult.textContent='核对失败，请检查资料位置。'}
- finally{dailyCheckLog.disabled=false}
+ }catch{if(id===compareSeq&&day===dailyDate.value)dailyLogResult.textContent='核对失败，请检查资料位置。'}
+ finally{if(id===compareSeq)dailyCheckLog.disabled=false}
 };
 async function scanPublishingCLIs(verify=false) {
  dailyScanning=true;

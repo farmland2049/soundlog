@@ -1,9 +1,10 @@
-"""Local, opt-in work excerpts. HTTP clients can search but cannot change scope."""
+"""Local, opt-in work excerpts. Only the separate review flow can grant access."""
 from datetime import date
 import hashlib
 import json
 import math
 import re
+import secrets
 
 from fod_overview import ERRORS, MODULES, local, location
 import fod_storage as st
@@ -35,19 +36,47 @@ def scope():
     return rows
 
 
+BLOCKED = re.compile(r"""
+    私人|私密|未分类|非工作|混合内容|个人生活
+    |(?<!数据)(?<!本地)隐私(?!安全|保护|合规|计算|设计|策略|架构|模式|边界|门禁|隔离|机制)
+    |(?<![A-Za-z])unclassified\d*(?![A-Za-z])
+    |(?<![A-Za-z])mixed(?:[\s_-]*(?:content|scope|note|notes|entry|entries|record|records|topic|topics)|\d+)(?![A-Za-z])
+    |(?:scope|visibility|classification|tag)\s*[:=]\s*mixed(?![A-Za-z])
+    |(?<![A-Za-z])personal(?:[\s_-]*(?:life|diary|journal|matter|matters|note|notes|privacy|health|family|finance|chat|record|records)|\d+)(?![A-Za-z])
+    |(?:scope|visibility|classification|tag)\s*[:=]\s*personal(?![A-Za-z])
+    |(?<![A-Za-z])private\d*(?![A-Za-z])(?!
+        \s*(?:func|var|let|class|struct|enum|protocol|extension|init|set|method|methods|property|properties|field|fields|member|members|api|apis|key|keys|cloud|network|subnet|ip|vlan|endpoint|endpoints|repo|repository|branch|build|copy|copies|cache|model|models|runtime|server|service|channel|directory|folder)(?![A-Za-z])
+        |\s*(?:方法|变量|属性|字段|接口|成员|函数|类型|修饰|密钥|网络|部署|分支|仓库|副本|目录|模型|服务)
+    )
+    |[\x00-\x1f\u202a-\u202e\u2066-\u2069]
+""", re.I | re.X)
+
+
+def stamp(path):
+    require(path.resolve()==path)
+    s = path.stat()
+    return (s.st_dev,s.st_ino,s.st_mtime_ns,s.st_ctime_ns,s.st_size)
+
+
 class Reader:
     """One budget per source per request. Cache only during that request."""
-    def __init__(self, root):
+    def __init__(self, root, watch=None):
+        self.watch = watch
         self.root = root
         self.remaining = LIMIT
         self.cache = {}
+        self.by_id = {}
 
     def read(self, relative, *, lines=False):
         path = local(self.root, relative)
         if path not in self.cache:
             require(path.is_file() and path.stat().st_size <= self.remaining)
+            before = stamp(path)
             with path.open('rb') as stream:
                 data = stream.read(self.remaining + 1)
+            require(before==stamp(path))
+            if self.watch is not None:
+                self.watch[path]=before
             self.remaining -= len(data)
             require(self.remaining >= 0)
             content = data.decode('utf-8').splitlines() if lines else json.loads(data)
@@ -65,7 +94,13 @@ class Reader:
         require(re.fullmatch(day+r'/[a-f0-9]{64}\.json', entry['path']))
         package, sha = self.read(folder+entry['path'])
         require(sha == entry['sha256'] and package['date'] == day)
-        row, = [item for item in package['utterances'] if item['id'] == evidence]
+        if sha not in self.by_id:
+            index = {item['id']: item for item in package['utterances']}
+            require(len(index)==len(package['utterances']))
+            self.by_id[sha] = index
+        row = self.by_id[sha][evidence]
+        for flag in ('scope','visibility','classification'):
+            require(flag not in row or row[flag] in ('work','工作'))
         fields = ('sourceSHA256', 'sourceFile', 'startOffsetSeconds', 'endOffsetSeconds', 'start', 'end', 'text')
         require('ev-'+digest({key: row[key] for key in fields})[:24] == evidence)
         audio = row['sourceSHA256']
@@ -81,6 +116,10 @@ class Reader:
         number = spec['line']
         require(type(number) is int and 0 < number <= len(lines))
         active = owner = None
+        blocked = set()
+        for line in lines[:20]:
+            if re.match(r'^(?:scope|visibility|classification|分类|范围)\s*[:：]',line,re.I):
+                require(re.split(r'[:：]',line,1)[1].strip() in ('work','工作'))
         seen = set()
         for i, line in enumerate(lines, 1):
             if '<!-- entry:' in line:
@@ -94,12 +133,19 @@ class Reader:
                 else:
                     require(active == key)
                     active = None
-            elif i == number:
-                owner = active
-        require(active is None and owner and owner == spec['entry'])
+            elif active:
+                if BLOCKED.search(line):
+                    blocked.add(active)
+                if i == number:
+                    owner = active
+        require(active is None and owner and owner == spec['entry'] and owner not in blocked and not BLOCKED.search(owner))
         text = lines[number-1]
         require(text.startswith(('- 做了什么：', '- 关键决策：')))
-        return text, sha, {'day': day, 'entry': owner, 'line': number}
+        ref = {'day':day,'entry':owner,'line':number}
+        relation = re.search(r' \[来源录音 (ev-[a-f0-9]{24})\]$', text)
+        if relation:
+            ref['derivedFrom'] = relation.group(1)
+        return text, sha, ref
 
     def paper(self, spec):
         require(set(spec) == {'source', 'file', 'line'})
@@ -130,13 +176,15 @@ class Reader:
         text, sha, ref = method(spec)
         require(isinstance(text, str) and text.strip() and len(text) <= 800)
         require(not any(tag in text for tag in ('<!--', '[[', '](', '://', '/Users/', '/Volumes/')))
+        # Explicit exclusions take precedence even in an otherwise eligible file.
+        require(not BLOCKED.search(text))
         ref['version'] = sha
         # Bind to this location as well as the document, source and exact segment.
         key = digest([str(self.root), module, spec, ref, text])
         return key, text, ref
 
 
-def search(pipeline, request):
+def search(pipeline, request, watch=None):
     require(isinstance(request, dict) and set(request) in ({'query'}, {'query', 'modules'}))
     modules = request.get('modules', list(MODULES))
     require(isinstance(modules, list) and 1 <= len(modules) <= len(MODULES))
@@ -153,7 +201,7 @@ def search(pipeline, request):
         group = {'module': module, 'state': 'offline', 'hits': []}
         groups.append(group)
         try:
-            reader = Reader(location(pipeline, module))
+            reader = Reader(location(pipeline, module),watch)
         except ERRORS:
             continue
         group['state'] = 'unapproved'
@@ -176,8 +224,17 @@ def search(pipeline, request):
             if len(group['hits']) >= MAX_HITS:
                 group['truncated'] = True
                 break
-            group['hits'].append({'text': text, 'ref': ref})
-    return {'groups': groups}
+            group['hits'].append({'text': text, 'ref': ref, 'key': key})
+    originals = {hit['ref']['evidence']:hit for group in groups for hit in group['hits']
+                 if 'evidence' in hit['ref']}
+    for group in groups:
+        for hit in group['hits'][:]:
+            original = originals.get(hit['ref'].get('derivedFrom'))
+            if original:
+                original.setdefault('related', []).append(hit)
+                group['hits'].remove(hit)
+                group['merged'] = group.get('merged',0) + 1
+    return {'groups': groups, 'revision': digest(rows)}
 
 
 def main():
@@ -204,7 +261,7 @@ def main():
             print(i, module, json.dumps(ref, ensure_ascii=False), json.dumps(text, ensure_ascii=False))
             if args.replace:
                 require(input('此片段完整属于工作范围？输入 yes 继续，其他输入取消整批操作。') == 'yes')
-            approved.append({'module':module, 'selection':spec, 'fingerprint':key})
+            approved.append({'module':module, 'selection':spec, 'fingerprint':key, 'grantId':secrets.token_hex(16)})
         data = {'version':1, 'approved':approved}
         require(len(json.dumps(data, indent=2).encode()) <= 256*1024)
         print(f'现有 {len(before)} 项，拟保留 {len(approved)} 项。')

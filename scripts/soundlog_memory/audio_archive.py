@@ -100,6 +100,37 @@ def unchanged_after_move(output, entry, payload):
     return old == payload
 
 
+def offline_days(output, previous, by_day):
+    """Carry forward only hash-checked evidence for explicitly offloaded audio."""
+    from .cold_media import cold_catalog, local
+    if output.parent.name != '产出' or output.name != '每日录音归档':
+        return {}
+    registered = cold_catalog(output.parent.parent).get('files', {})
+    if not registered:
+        return {}
+    retained = {}
+    for day, entry in previous.items():
+        day_bounds(day)
+        path = local(output,entry['path'])
+        if path.parent!=output/day or digest_bytes(path)!=entry['sha256']:
+            raise ValueError('离线归档索引校验失败')
+        old = read_json(path)
+        if old['date']!=day:
+            raise ValueError('离线归档日期不符')
+        missing = old['sources'].keys()-by_day.get(day,{}).keys()
+        if not missing:
+            continue
+        if not missing <= registered.keys() or any(old['sources'][sha]['sourceSHA256']!=sha for sha in missing):
+            raise ValueError('历史来源缺失且未登记转存，保留原索引')
+        if day not in by_day:
+            retained[day] = None
+        else:
+            retained[day] = {'sources':{sha:old['sources'][sha] for sha in missing}}
+            for kind in ('utterances','acoustics'):
+                retained[day][kind] = [row for row in old[kind] if row['sourceSHA256'] in missing]
+    return retained
+
+
 def publish(runs, originals, output):
     # Match absolute source references even for callers running inside a restored library.
     # Keep symlinks visible to the storage checks.
@@ -149,17 +180,23 @@ def publish(runs, originals, output):
 
     latest = output / 'latest.json'
     previous = read_json(latest)['days'] if latest.exists() else {}
-    if not by_day:
+    offline = offline_days(output,previous,by_day)
+    if not by_day and not offline:
         if previous:
             raise ValueError('找不到既有每日归档的运行产物')
         return {'days': {}, 'updatedDates': []}
-    current = {}
+    current = {day:previous[day] for day,value in offline.items() if value is None}
     for day, sources in sorted(by_day.items()):
         package, manifest = build_evidence(runs, day, catalog=catalog, include_references=True)
         if manifest['warnings']:
             raise ValueError('每日录音对齐证据不完整')
         for key in ('utterances', 'acoustics'):
             package[key] = [row for row in package[key] if row['sourceSHA256'] in sources]
+        if offline.get(day):
+            sources.update(offline[day]['sources'])
+            for kind in ('utterances','acoustics'):
+                package[kind].extend(offline[day][kind])
+                package[kind].sort(key=lambda row:(row['start'],row['id']))
         package.pop('fingerprint')
         payload = {'schemaVersion': 1, 'date': day, 'sources': sources, **package}
         fingerprint = digest(payload)

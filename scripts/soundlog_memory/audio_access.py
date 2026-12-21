@@ -53,7 +53,9 @@ def open_verified(root, identifier):
             if sha.hexdigest()!=row['sourceSHA256']:handle.close();continue
             _VERIFIED.add(key)
         handle.seek(0);return handle,row,stat.st_size
-    raise ValueError('原录音不在已归档目录，或文件与原文来源哈希不符')
+    if paths:raise ValueError('原录音不在已归档目录，或文件与原文来源哈希不符')
+    from .cold_media import open_cold
+    return open_cold(Path(root),row)
 
 
 def interval(row):

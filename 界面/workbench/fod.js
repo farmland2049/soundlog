@@ -263,23 +263,63 @@ window.fod = (() => {
     return box;
   }
   const shortTime=value=>value.slice(0,19).replace('T',' ');
+  const backupNames={...moduleNames,originals:'外部专业原件',cloudLog:'云端工作日志',archiveCode:'归档中心源码',
+    models:'模型实体',settings:'必要配置',launchAgents:'系统启动项'};
+  const backupStates={missing:'无回执',matched:'回执吻合',invalid:'核验失败'};
+  const driveStates={unregistered:'未登记独立备份',matched:'已匹配设备',invalid:'设备或回执异常',
+    stale:'记录超过七天，需重新核实',offline:'设备离线，当前未核实'};
+  let backupSeq=0;
+  async function loadBackup(){
+    const id=++backupSeq;
+    const panel=byId('backup-status');
+    panel.textContent='正在核对设备与回执…';
+    try{
+      const data=await api('/coverage');
+      if(id!==backupSeq)return;
+      panel.replaceChildren();
+      line(panel,'strong',driveStates[data.device]+(data.lastCheck?' · 上次记录 '+shortTime(data.lastCheck):''));
+      for(const row of data.rows){
+        const info=data.device==='matched'?'备份 '+backupStates[row.backup]+' · 抽验 '+backupStates[row.restore]:'备份和抽验均未核实';
+        statusCard(panel,backupNames[row.category],info+(row.time?' · '+shortTime(row.time):''));
+      }
+    }catch{if(id===backupSeq)panel.textContent='暂时无法读取备份回执。'}
+  }
+  byId('backup-details').ontoggle=()=>{if(byId('backup-details').open)void loadBackup()};
   let overviewRequest=0;
   async function refreshOverview(scan){
     const id=++overviewRequest;
+    if(byId('backup-details').open)void loadBackup();
     const storage=byId('fod-storage'), tasks=byId('fod-tasks');
     const scanButton=byId('fod-scan');
+    byId('fod-engine').textContent='';
+    byId('fod-imports').textContent='';
     tasks.textContent='正在读取回执…';
     storage.textContent=scan?'正在统计容量…':'正在检查位置…';
     scanButton.disabled=scan;
     api('/tasks').then(data=>{
       if(id!==overviewRequest)return;
       tasks.replaceChildren();
+      const imported=data.imports;
+      byId('fod-imports').textContent='录音导入 · '+taskStates[imported.state]+(imported.date?
+        ' · '+imported.date+'　新增 '+imported.copied+'，重复 '+imported.duplicates+'，跳过 '+imported.skipped:'');
+      byId('fod-engine').textContent=(data.engineAvailable===false?'发布程序不可用':data.engineAvailable?
+        '发布程序存在，模型连接未核实':'发布程序状态未知')+'。本地检索无需模型。';
       for(const row of data.tasks){
         const details=[];
         if(row.date)details.push('资料日期 '+row.date);
         if(row.time)details.push('任务时间 '+shortTime(row.time));
         if(row.modified)details.push('回执修改 '+shortTime(row.modified));
-        statusCard(tasks,taskNames[row.kind]+'　'+taskStates[row.state],details.join(' · '));
+        const card=statusCard(tasks,taskNames[row.kind]+'　'+taskStates[row.state],details.join(' · '));
+        if(row.retry&&data.engineAvailable)action(card,'重试失败的简报发布',async button=>{
+          if(!window.confirm('按已有设置重新发布 '+row.date+' 的简报？'))return;
+          try{
+            const response=await fetch(base.replace(/fod$/,'daily-publishing'),{
+              method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'retry',retry:row.retry})});
+            if(!response.ok)throw Error();
+            button.remove();
+            line(card,'small','已提交一次，请稍后刷新确认发布结果。');
+          }catch{line(card,'small','未能确认提交。请先刷新并检查任务和调度状态。')}
+        });
       }
     }).catch(()=>{if(id===overviewRequest)tasks.textContent='无法读取任务回执。'});
     try{
@@ -297,44 +337,212 @@ window.fod = (() => {
   }
   byId('fod-scan').onclick=()=>refreshOverview(true);
   byId('fod-refresh').onclick=()=>refreshOverview(false);
+  function resumePanels(){
+    if(document.hidden||!settingsDialog.open)return;
+    if(!byId('fod-setting-overview').hidden)void refreshOverview(false);
+    if(!byId('fod-setting-scope').hidden)void loadGrants().catch(()=>invalidate('请重新打开工作范围。'));
+  }
+  window.addEventListener('focus',resumePanels);
+  window.addEventListener('pageshow',resumePanels);
+
+  function action(parent,label,fn) {
+    const button=line(parent,'button',label);
+    button.className='history-open';
+    button.type='button';
+    button.onclick=async()=>{
+      button.disabled=true;
+      try{await fn(button)}
+      catch{invalidate('来源或授权已变化，请检查原文件和设备后重试。')}
+      finally{button.disabled=false}
+    };
+    return button;
+  }
+  function citation(ref) {
+    if(ref.audio)return ref.day+' · 机器转写 '+ref.start+'–'+ref.end+' 秒 · '+ref.evidence;
+    if(ref.entry)return ref.day+' · 日结 '+ref.entry+' · 第 '+ref.line+' 行';
+    return '资料 '+ref.source+' · 第 '+ref.page+' 页，第 '+ref.line+' 行';
+  }
+  const preview=byId('scope-preview'), grants=byId('scope-list'), notice=byId('scope-notice');
+  const source=byId('scope-module'), scopeDate=byId('scope-date');
+  const channel=window.BroadcastChannel?new BroadcastChannel('fod-local-scope'):null;
+  let scopeSerial=0, scopeVersion='', activeRevision='', playingURL='', watch='';
+  const scopeApi=(method,data={})=>api('/scope/'+method,data);
+  function stopClips(){
+    for(const audio of matches.querySelectorAll('audio')){
+      audio.pause();audio.removeAttribute('src');audio.remove();
+    }
+    if(playingURL)URL.revokeObjectURL(playingURL);
+    playingURL='';
+  }
+  const openedWatches=new Set();
+  function clearPreview(){
+    scopeSerial++;
+    preview.replaceChildren();
+    notice.textContent='';
+  }
+  function invalidate(message=''){
+    clearPreview();
+    openedWatches.clear();
+    grants.replaceChildren();
+    scopeVersion='';
+    resetSearch();
+    if(settingsDialog.open){
+      if(!byId('fod-setting-search').hidden)matches.textContent=message;
+      if(!byId('fod-setting-scope').hidden)notice.textContent=message;
+    }
+  }
+  async function loadGrants(){
+    const seq=scopeSerial;
+    const result=await scopeApi('list');
+    if(seq!==scopeSerial)return;
+    grants.replaceChildren();
+    scopeVersion=result.revision;
+    byId('scope-clear').disabled=!result.items.length;
+    if(!result.items.length)line(grants,'small','尚未确认片段');
+    for(const item of result.items){
+      const box=statusCard(grants,moduleNames[item.module]+' · '+(item.day||'专业资料'),item.key.slice(0,12));
+      const controls=line(box,'div','');
+      action(controls,'查看片段',async button=>{
+        const current=scopeSerial;
+        try{
+          const hit=await scopeApi('open',{key:item.key,revision:result.revision});
+          if(current!==scopeSerial)return;
+          openedWatches.add(hit.watch);
+          line(box,'small',citation(hit.ref));line(box,'p',hit.text);
+        }catch{line(box,'p','无法核实此片段，仍可撤回。')}
+        button.remove();
+      });
+      action(controls,'撤回',()=>mutateScope({action:'revoke',key:item.key},result.revision));
+    }
+  }
+  async function mutateScope(change,revision){
+    await scopeApi('update',{...change,revision});
+    channel?.postMessage('changed');
+    invalidate(change.action==='approve'?'已确认，可以在工作检索中查看。':'已撤回，旧结果已清空。');
+    if(settingsDialog.open&&!byId('fod-setting-scope').hidden)await loadGrants();
+  }
+  byId('scope-clear').onclick=async()=>{
+    if(!window.confirm('撤回全部已确认片段？原始文件会保留。'))return;
+    try{await mutateScope({action:'clear'},scopeVersion)}catch{invalidate('未能撤回，请重新打开范围管理。')}
+  };
+  async function showCandidates(offset=0,documentId=''){
+    clearPreview();
+    const seq=scopeSerial;
+    notice.textContent='正在读取所选来源…';
+    try{
+      const result=await scopeApi('candidates',{module:source.value,day:scopeDate.value,offset,document:documentId});
+      if(seq!==scopeSerial)return;
+      openedWatches.add(result.watch);
+      scopeVersion=result.revision;
+      const skippedNote=result.skipped?'（本页已自动跳过 '+result.skipped+' 条受限、混合或格式不符的片段）':'';
+      notice.textContent=(result.items.length?'逐条检查下列片段。原文变动后需要重新确认。':'本页没有可确认的片段。')+skippedNote;
+      for(const item of result.items){
+        if(item.document){action(preview,item.label,()=>showCandidates(0,item.document));continue}
+        const box=statusCard(preview,citation(item.ref),'版本 '+item.ref.version.slice(0,12));
+        line(box,'p',item.text);
+        const check=line(box,'label','');
+        const mark=line(check,'input','');
+        mark.type='checkbox';
+        check.append(' 我已核实整段只含工作内容');
+        const save=action(box,'确认这一条',()=>mutateScope({action:'approve',id:item.id,pureWork:mark.checked},result.revision));
+        save.disabled=true;
+        mark.onchange=()=>{save.disabled=!mark.checked};
+      }
+      if(offset)action(preview,'上一页',()=>showCandidates(offset-20,documentId));
+      if(result.more)action(preview,'下一页',()=>showCandidates(offset+20,documentId));
+      if(documentId)action(preview,'返回资料列表',()=>showCandidates());
+    }catch{if(seq===scopeSerial)notice.textContent='来源不可读或没有当天文件，请核对日期和位置。'}
+  }
+  byId('scope-load').onclick=()=>showCandidates();
+  byId('scope-cancel').onclick=clearPreview;
+  source.onchange=()=>{clearPreview();scopeDate.hidden=source.value==='farmland'};
+  scopeDate.onchange=clearPreview;
+  async function confirmVersion(version,token=''){
+    return (await scopeApi('check',{revision:version,watch:token})).valid;
+  }
+  async function verifyVisible(){
+    const version=activeRevision||scopeVersion;
+    if(!version)return;
+    let valid=false;
+    try{
+      valid=await confirmVersion(version,watch);
+      if(valid&&openedWatches.size){
+        for(const token of openedWatches)if(!await confirmVersion(version,token)){valid=false;break;}
+      }
+    }catch{}
+    if(!valid&&(activeRevision||scopeVersion)===version)invalidate('工作范围或原文件已变化，请重新打开。');
+  }
+  if(channel)channel.onmessage=()=>invalidate('另一窗口更新了工作范围，旧结果已清空。');
+  setInterval(()=>{if(!document.hidden&&settingsDialog.open)void verifyVisible()},2000);
+  document.addEventListener('visibilitychange',()=>{invalidate();resumePanels()});
+  window.addEventListener('pagehide',()=>invalidate());
+  async function playHit(detail,key,revision,id){
+    stopClips();
+    const response=await fetch(base+'/scope/clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,revision})});
+    if(!response.ok)throw Error();
+    const blob=await response.blob();
+    if(id!==queryNumber||!detail.open||!await confirmVersion(revision,watch)||id!==queryNumber)return;
+    stopClips();
+    playingURL=URL.createObjectURL(blob);
+    const audio=line(detail,'audio','');
+    audio.controls=true;
+    audio.src=playingURL;
+    await audio.play().catch(()=>{});
+  }
 
   const queryInput=byId('fod-query'), matches=byId('fod-matches');
   const moduleChoices=[...document.querySelectorAll('#fod-search input[name=module]')];
   let queryNumber=0;
   for(const choice of moduleChoices){
-    choice.onchange=()=>{queryNumber++;matches.replaceChildren()};
+    choice.onchange=clearHits;
   }
   const searchStates={ready:'已查授权范围',unapproved:'尚未确认工作片段',offline:'未查，位置不可用',
     partial:'部分片段失效或超出读取上限，未查全',invalid:'工作范围设置损坏，已停查'};
+  function clearHits(){
+    queryNumber++;stopClips();activeRevision='';watch='';matches.replaceChildren();
+  }
   function resetSearch() {
-    queryNumber++;
-    matches.replaceChildren();
+    clearHits();
     queryInput.value='';
   }
-  settingsDialog.addEventListener('close', resetSearch);
-  queryInput.oninput=()=>{queryNumber++;matches.replaceChildren()};
+  settingsDialog.addEventListener('close',()=>invalidate());
+  queryInput.oninput=clearHits;
   byId('fod-search').onsubmit=async event=>{
     event.preventDefault();
     const query=queryInput.value.trim();
     if(!query)return;
     const modules=moduleChoices.filter(choice=>choice.checked).map(choice=>choice.value);
     if(!modules.length){matches.textContent='请选择至少一种工作来源。';return;}
-    const id=++queryNumber;
+    clearHits();
+    const id=queryNumber;
     matches.textContent='正在核对工作范围和出处…';
     try{
       const result=await api('/work-search',{query,modules});
       if(id!==queryNumber)return;
+      if(result.revision&&!await confirmVersion(result.revision,result.watch))throw Error();
+      if(id!==queryNumber)return;
+      activeRevision=result.revision;watch=result.watch||'';
       matches.replaceChildren();
       for(const group of result.groups){
         const count=group.truncated?'仅显示前 '+group.hits.length+' 条':group.hits.length+' 条';
         const box=statusCard(matches,moduleNames[group.module]+' · '+count,searchStates[group.state]);
-        for(const {text,ref} of group.hits){
+        if(group.merged)line(box,'small',group.merged+' 条已合入录音出处');
+        for(const {text,ref,key,related} of group.hits){
           const detail=line(box,'details','');
           const label=ref.audio?ref.day+' · 机器转写 '+ref.start+'–'+ref.end+' 秒':
             ref.entry?ref.day+' · 工作日结 第 '+ref.line+' 行':
             '资料 '+ref.source+' · 第 '+ref.page+' 页，第 '+ref.line+' 行';
           line(detail,'summary',label+'　'+text.slice(0,68)+(text.length>68?'…':''));
           line(detail,'p',text);
+          if(related)for(const item of related)line(detail,'p',citation(item.ref)+' · '+item.text);
+          detail.ontoggle=async()=>{
+            if(!detail.open){stopClips();return;}
+            try{
+              const current=await scopeApi('open',{key,revision:result.revision});
+              if(current.text!==text||!await confirmVersion(result.revision,result.watch))throw Error();
+            }catch{if(id===queryNumber)invalidate('片段已失效，请重新检索。')}
+          };
+          if(ref.audio)action(detail,'回听这一段',()=>playHit(detail,key,result.revision,id));
           line(detail,'small',(ref.audio?'证据 '+ref.evidence+' · 录音 '+ref.audio+' · ':
             ref.entry?'条目 '+ref.entry+' · ':'')+'版本 '+ref.version);
         }
@@ -344,6 +552,11 @@ window.fod = (() => {
 
   function settings(tab,focusTab=false) {
     if(tab!=='search')resetSearch();
+    clearPreview();openedWatches.clear();grants.replaceChildren();scopeVersion='';
+    if(tab==='scope'){
+      scopeDate.value=scopeDate.value||dateSelect.value||today();
+      void loadGrants().catch(()=>{notice.textContent='无法读取本机工作范围。'});
+    }
     for (const element of document.querySelectorAll('[data-setting]')) {
       const active=element.dataset.setting===tab;
       element.setAttribute('aria-selected',String(active));
