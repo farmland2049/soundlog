@@ -1,0 +1,56 @@
+{
+  "cli": {
+    "binarySHA256": "01fc9f75382ed8bd16a1845228cd45071c778eec216517d463afa9359dfd0a23",
+    "gzipResume": true,
+    "productionPath": false,
+    "repeatedRestore": true,
+    "symlinkRejected": true
+  },
+  "coldStart": {
+    "appStartedServices": true,
+    "audioRangeVerified": true,
+    "crossMidnightDates": 2,
+    "duplicateSkipped": true,
+    "historyFileRendered": true,
+    "launchesEach": 2,
+    "rendered": [
+      "fod",
+      "soundlog-debug",
+      "farmland",
+      "farmersmemory"
+    ],
+    "secondLaunchReadback": true,
+    "workScopeAndBackupControlsRendered": true
+  },
+  "completedAt": "2026-12-21T07:09:30.338955+00:00",
+  "rollback": {
+    "farmersmemory": {
+      "bothVersionsKept": 1,
+      "deletedFilesNotPropagated": 1,
+      "duplicateCopies": 0,
+      "newRecovered": 1
+    },
+    "farmland": {
+      "bothVersionsKept": 1,
+      "deletedFilesNotPropagated": 1,
+      "duplicateCopies": 0,
+      "newRecovered": 1
+    },
+    "soundlog": {
+      "bothVersionsKept": 1,
+      "deletedFilesNotPropagated": 1,
+      "duplicateCopies": 0,
+      "newRecovered": 1
+    },
+    "sqlite": {
+      "automaticMerge": false,
+      "databases": 2,
+      "separateSnapshotsVerified": 4
+    }
+  },
+  "signatureVerifiedApps": [
+    "Farm One Day.app",
+    "Soundlog 调试后台.app"
+  ],
+  "syntheticOnly": true
+}

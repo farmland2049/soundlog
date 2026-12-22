@@ -90,7 +90,7 @@ class Pipeline:
         )
         return archive
 
-    def prepare_analysis(self, day, sources, *, refresh=False):
+    def prepare_analysis(self, day, sources, *, refresh=False, allow_empty=False):
         with self.lock():
             state = self.state()
             if state['state'] in {'awaiting_agent', 'awaiting_screening', 'awaiting_enrichment'}:
@@ -102,7 +102,7 @@ class Pipeline:
             audio_fingerprint = sources['audio'].get('fingerprint')
             has_text = any(row['state'] == 'available' for row in
                            [sources['dailySummary'], sources['workLedger'], sources['workLog'], *sources['events']])
-            if not audio_fingerprint and not has_text:
+            if not audio_fingerprint and not has_text and not allow_empty:
                 return {'state': 'idle', 'date': day, 'reason': 'no_sources'}
             fingerprint = digest(sources)
             processed = state.get('basicMemoryDayHashes', {})
@@ -384,6 +384,7 @@ class Pipeline:
             self.save({'schemaVersion': 1, 'state': 'idle' if adopt else 'awaiting_enrichment',
                        'dayHashes': hashes or state.get('dayHashes', {}), 'lastBundle': dest.name,
                        'resultId':rid, 'days': days, 'basicMemorySnapshots': saved_snapshots,
+                       **({k: state[k] for k in ('lastProducts', 'lastTaskVersion') if k in state}),
                        'basicMemoryDayHashes': state.get('pendingBasicMemoryDayHashes',
                                                         state.get('basicMemoryDayHashes', {}))})
             from . import daily_archive
@@ -394,7 +395,7 @@ class Pipeline:
                 logging.exception('日交付已完成，日常归档草稿写入失败')
             return result
 
-    def finish_products(self, spec, links):
+    def finish_products(self, spec, links, *, preserve_existing=False):
         """A new batch is complete only after reviewed B/D/E derivatives are built."""
         from .derived_products import publish_derived
         from .task_graph import publish_task_graph
@@ -402,12 +403,15 @@ class Pipeline:
             state=self.state()
             if state['state']!='awaiting_enrichment':
                 raise ValueError('当前任务不在产品扩展阶段')
+            features_home=self.root/'记忆库/运行/产品功能'
+            if preserve_existing and ((features_home/'derived-spec.json').is_file() or (features_home/'task-links.json').is_file()):
+                self.save({**state,'state':'idle'})
+                return {'state':'completed','products':state.get('lastProducts'),'taskVersion':state.get('lastTaskVersion'),'preserved':True}
             if spec.get('sourceResultId')!=state['resultId']:
                 raise ValueError('派生方案未绑定当前结果')
             raw_snapshot = [self.scenes] if (self.scenes / 'latest.json').exists() else []
             raw_snapshot.extend(Path(path) for path in sorted(set(state.get('basicMemorySnapshots', {}).values())))
             products=publish_derived(self.delivery,spec,raw_snapshot=raw_snapshot)
-            features_home=self.root/'记忆库/运行/产品功能'
             graph=publish_task_graph(self.delivery,features_home,links)
             write_json(features_home/'derived-spec.json',spec)
             write_json(features_home/'task-links.json',links)

@@ -45,9 +45,11 @@ def source_payload(package, day):
 
 def sync_sources(notes, local, days):
     updated = []
+    local = Path(local).resolve()
     for day, row in days.items():
-        path = local / row['path']
-        if path.resolve().parent != local.resolve() / day or digest_bytes(path) != row['sha256']:
+        candidate = local / row['path']
+        path = candidate.resolve()
+        if candidate.is_symlink() or path.parent != local / day or digest_bytes(path) != row['sha256']:
             raise ValueError(f'{day} 本机录音归档校验失败')
         package = read_json(path)
         if package['date'] != day:
@@ -56,7 +58,13 @@ def sync_sources(notes, local, days):
         fingerprint = digest(payload)
         dest = note_path(notes, 'sources', day, '.json')
         record = {'fingerprint': fingerprint, **payload}
-        if not dest.exists() or read_sources(notes, day)[1] != record:
+        needs_write = not dest.exists()
+        if not needs_write:
+            try:
+                needs_write = read_sources(notes, day)[1] != record
+            except (OSError, ValueError, KeyError, TypeError):
+                needs_write = True
+        if needs_write:
             write_json(dest, record)
             if read_sources(notes, day)[1] != record:
                 raise ValueError(f'{day} Basic Memory 录音素材读回失败')

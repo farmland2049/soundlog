@@ -303,8 +303,13 @@ def handler(root,token):
      if path==prefix+'/api/fod/tasks':
       data=fod_overview.tasks(pipeline)
       try:
+       daily_task=next((row for row in data['tasks'] if row['kind']=='daily'),{})
        engine=daily_runner._configured_cli(daily_runner._agent_config(pipeline))
-       data['engineAvailable']=bool(agent_runner._executable(engine))
+       available=bool(agent_runner._executable(engine))
+       if daily_task.get('failedStep')=='ledger':
+        import fod_daily_flow
+        available=available and bool(fod_daily_flow._find_memory_runner(pipeline))
+       data['engineAvailable']=available
       except fod_overview.ERRORS+(IndexError,):
        data['engineAvailable']=None
       self.reply(200,data);return

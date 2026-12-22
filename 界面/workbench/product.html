@@ -295,7 +295,7 @@
 </div>
 <form id="daily-publishing-form" class="settings-section">
  <h3>每日成果发布</h3>
- <p class="quiet">定时整理昨天的资料；手动发布可选择历史日期，补齐晚到的录音。</p>
+ <p class="quiet">定时串联「多端会话日结归档 → 录音提炼 → FOD 每日简报发布」（默认 Hermes CLI）；无录音或无新增会话日也会自动留痕并生成简报。</p>
  <div class="publishing-controls">
   <label class="memo-option"><input id="daily-enabled" type="checkbox" disabled> 启用定时发布</label>
   <label class="publishing-clock">每天 <input id="daily-time" type="time" step="60" required disabled> 本机时间</label>
@@ -366,7 +366,7 @@
   <span id="fod-pm-stats">调用：0</span>
  </div>
  <ol id="fod-pm-steps" class="fod-pm-steps" aria-label="执行阶段">
-  <li data-step="1"><span>1</span><em>取材核对</em></li>
+  <li data-step="1"><span>1</span><em>日结与取材</em></li>
   <li data-step="2"><span>2</span><em>研读提炼</em></li>
   <li data-step="3"><span>3</span><em>生成成果</em></li>
   <li data-step="4"><span>4</span><em>归档核验</em></li>

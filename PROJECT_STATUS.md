@@ -1,5 +1,18 @@
 # soundlog 项目状态
 
+## 2026-12-21 FOD 每日归档与简报流水线统一（模式 A）
+
+- 新增 [fod_daily_flow.py](scripts/fod_daily_flow.py)，将 FarmersMemory 多端会话日结归档与 Soundlog 每日简报发布收口为单一定时流水线（默认每天 10:00、统一使用 Hermes CLI）：① 归档生成 `工作日结/YYYY-MM-DD.md` → ② 按需提炼昨日录音 → ③ 合流发布 FOD 当日简报与 `soundlog/daily/YYYY-MM-DD.md`。
+- FarmersMemory `daily_runner.py` 支持 `--cli` 覆盖与 `--ensure-ledger` 空日巡检留痕；Soundlog `prepare_analysis` 支持 `allow_empty=True`；无录音、无会话日也会自动生成无虚构巡检日结与 FOD 简报，并完整保留既有知识卡、事项关联及其他日期成果。
+- 停用并备份旧的独立定时器 `com.qqiang.basicmemory.daily-archive`（保留归档中心手动独立运行能力），消除 04:00 vs 10:10 时序倒挂。后台读取坚果云日志仍需按实际 `errno=1` 权限结果核对授权。
+- 经双视角只读审核子 Agent 三轮审查并自修复（最终 **0 CRITICAL / 0 HIGH / 0 MEDIUM**）：补齐统一 `daily-delivery.lock` 与 `BaseException` 中断标记、`active_analysis` 锁核验、`run_ledger_step` 失败必报与失败回执重试、空日保护既有 `derived-spec.json`/`task-links.json`、损坏录音源 JSON 自愈与仅在统一流水线启用 `_sync_audio`、敏感凭据/路径脱敏、`codex`/`claude`/`hermes` 非交互后台 CLI 参数收紧，以及设置页/实时监控的 `ledgerStep`/`quietDay` 展示。
+- 验证通过：`test_daily_flow` 9 项、`test_archive_hub` 30 项、`test_stage` 13 项、`test_followup` 6 项、`test_cold` 7 项、`test_scheduler` 2 项、`SceneTests` 24 项、`ProductTests` 219 项、JS 语法检查、Playwright `browser_check` 107/107、`browser.py` 34/34 及 Mode A 界面监控探针。
+
+## 2026-12-21 FOD 阶段 2 · 上线准备
+
+- 已新增统一的隔离验收入口。新版 CLI 通过 gzip 续跑及还原，两个 Soundlog 启动器通过签名校验。四个探针应用各冷启动两次，三模块回退演练通过。[上线准备记录](测试/FOD上线准备/上线准备记录.md)
+- 独立加密盘、真实恢复抽验和正式程序验收仍待完成。最近两份真实定时回执仍缺新版取材关联字段。
+
 ## 2026-12-21 FOD 软件完善阶段 1 · 工作台开发版 14
 
 - [阶段 1 验收报告](测试/FOD软件完善/阶段1验收报告.md) · [后续开发计划](FOD后续开发计划.md)。这是后续计划的阶段 1，原整合计划的一至四期记录保留在下方。

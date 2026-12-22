@@ -71,7 +71,7 @@ def busy(path):
                 fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 return True
-    except FileNotFoundError:
+    except OSError:
         pass
     return False
 
@@ -105,7 +105,10 @@ def classify(kind, data, path):
             return 'running' if busy(local(path.parent.parent, 'daily-delivery.lock')) else 'interrupted'
         return {'published': 'success', 'repaired': 'success', 'reused': 'reused',
                 'reused_source_unreadable': 'reused_partial', 'no_sources': 'empty',
-                'no_substantive_input': 'empty', 'failed': 'failed'}.get(state, 'unknown')
+                'no_substantive_input': 'empty', 'failed': 'failed',
+                'ok': 'success', 'partial': 'partial',
+                'skipped_no_items': 'empty', 'skipped_no_changes': 'reused',
+                'local_only': 'reused'}.get(state, 'unknown')
     if kind == 'memory':
         status = data.get('status')
         if data.get('dry_run'):
@@ -147,6 +150,8 @@ def tasks(pipeline):
             if 'time' not in row:
                 row['modified'] = datetime.fromtimestamp(path.stat().st_mtime, ZONE).isoformat(timespec='seconds')
             row['state'] = classify(kind, data, path)
+            if kind == 'daily' and data.get('failedStep'):
+                row['failedStep'] = data['failedStep']
             if kind=='daily' and row['state']=='failed' and row['date']<datetime.now(ZONE).date().isoformat():
                 key = retry_key(path)
                 if not local(pipeline.home,'retry-'+key+'.json').exists():

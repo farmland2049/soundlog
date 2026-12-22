@@ -311,13 +311,22 @@ window.fod = (() => {
         if(row.modified)details.push('回执修改 '+shortTime(row.modified));
         const card=statusCard(tasks,taskNames[row.kind]+'　'+taskStates[row.state],details.join(' · '));
         if(row.retry&&data.engineAvailable)action(card,'重试失败的简报发布',async button=>{
-          if(!window.confirm('按已有设置重新发布 '+row.date+' 的简报？'))return;
+          const prompt=row.failedStep==='ledger'
+            ?'日结归档步骤失败，将从日结归档重新执行 '+row.date+' 的统一流水线？'
+            :'按已有设置重新发布 '+row.date+' 的简报？';
+          if(!window.confirm(prompt))return;
           try{
             const response=await fetch(base.replace(/fod$/,'daily-publishing'),{
               method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'retry',retry:row.retry})});
-            if(!response.ok)throw Error();
+            if(!response.ok){
+              let msg='未能确认提交。请先刷新并检查任务和调度状态。';
+              try{const body=await response.json();if(body.error)msg=body.error;}catch{}
+              line(card,'small',msg);
+              return;
+            }
             button.remove();
             line(card,'small','已提交一次，请稍后刷新确认发布结果。');
+            refresh();
           }catch{line(card,'small','未能确认提交。请先刷新并检查任务和调度状态。')}
         });
       }

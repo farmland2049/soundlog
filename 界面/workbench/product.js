@@ -918,6 +918,8 @@ const deliveryStates={
  published:'已发布', reused:'已核对现有成果', repaired:'已补齐发布',
  reused_source_unreadable:'已保留现有成果', no_sources:'当天没有可用资料',
  no_substantive_input:'当天没有需要整理的内容', failed:'发布失败', interrupted:'上次发布中断',
+ ok:'已完成', partial:'部分来源未完成', skipped_no_items:'无候选事项', skipped_no_changes:'无新增变更',
+ local_only:'仅本地巡检',
 };
 const dailySchedule=document.querySelector('#daily-schedule');
 const dailyChanges=document.querySelector('#daily-changes');
@@ -973,7 +975,7 @@ function showDailyStatus(result, loadSettings) {
   savedDailyEnabled=Boolean(result.enabled);
   const engine=result.cliOptions.find(agent=>agent.id===result.cli)?.label||result.cli;
   const cause={empty:'调度服务返回空内容',invalid:'调度响应无法识别',timeout:'调度服务超时',unavailable:'调度服务无法访问',failed:'调度查询失败',config:'任务与设置不一致'};
-  dailySchedule.textContent=schedulerIssue?'未能确认定时状态，'+cause[schedulerIssue]+'。仍可选择日期核对资料。保存和发布已暂停，请重新读取设置。':result.enabled?'已启用 · 每天 '+result.time+' · '+engine:'定时已关闭 · 手动发布使用 '+engine;
+  dailySchedule.textContent=schedulerIssue?'未能确认定时状态，'+(cause[schedulerIssue]||'未知原因')+'。仍可选择日期核对资料。保存和发布已暂停，请重新读取设置。':result.enabled?'已启用 · 每天 '+result.time+' · '+engine:'定时已关闭 · 手动发布使用 '+engine;
   setPublishingCLIOptions(result.cliOptions,savedDailyCLI);
  }
  if(loadSettings || !dailyDate.value || requestedDailyDate){
@@ -996,7 +998,7 @@ function showDailyStatus(result, loadSettings) {
  const last=result.lastRun;
  const details=[];
  if(result.running){
-  dailyStatus.textContent='正在发布 '+(result.runningDate||result.lastRun?.date||result.targetDate)+' 的成果…';
+  dailyStatus.textContent='正在发布 '+(result.runningDate||result.targetDate)+' 的成果…';
  }else if(last){
   dailyStatus.textContent=last.date+' · '+(deliveryStates[last.state]||'已检查');
   if(last.checkedAt)details.push(last.checkedAt.slice(0,16).replace('T',' '));
@@ -1006,11 +1008,29 @@ function showDailyStatus(result, loadSettings) {
   details.push('启动预检未能读取 '+(last.unreadableFiles?.join('、')||last.unreadableCount+' 项来源'));
  }
  if(!result.running && last?.workLogState && last.workLogState!=='unreadable'){
-  details.push('预检工作日志'+logStates[last.workLogState]);
+  details.push('预检工作日志'+(logStates[last.workLogState]||'未知'));
  }
+ if(!result.running && last?.quietDay){
+  details.push('空日自动巡检留痕');
+ }
+ if(!result.running && last?.ledgerStep){
+  const ls=last.ledgerStep;
+  if(ls.state==='failed')details.push('日结归档失败');
+  else if(ls.state==='partial')details.push('日结部分来源未读');
+  else if(ls.state==='local_only')details.push(last.quietDay?'仅本地核对':'仅本地核对日结');
+  else if(ls.placeholderWritten){
+   if(!last.quietDay)details.push('空日自动巡检留痕');
+  }else if(ls.addedCount>0)details.push('日结新增 '+ls.addedCount+' 条');
+  else if(ls.state==='skipped_no_items'||ls.state==='skipped_no_changes'||ls.addedCount===0)details.push('日结无新增会话');
+  if(ls.failedSourcesCount)details.push('日结有 '+ls.failedSourcesCount+' 个来源未读');
+ }
+ if(!result.running && last?.failedStep==='ledger')details.push('卡在日结归档步骤');
  if(!result.running && last?.engine){
-  const engine=result.cliOptions.find(agent=>agent.id===last.engine);
-  if(engine)details.push(engine.label);
+  if(last.engine==='fod-daily-flow')details.push('统一流水线巡检');
+  else{
+   const engine=result.cliOptions.find(agent=>agent.id===last.engine);
+   if(engine)details.push(engine.label);
+  }
  }
  if(!result.running && last?.error)details.push(last.error);
  const late=Object.entries(result.sourceChanges||{}).filter(([,row])=>row.added);
@@ -1055,7 +1075,7 @@ async function awaitDailyStatus(loadSettings=true) {
 }
 
 async function updateDaily(body, feedback) {
- if(!dailyReady||dailyUpdating||dailyRunning||schedulerIssue)return;
+ if(!dailyReady||dailyUpdating||dailyRunning||schedulerIssue)return false;
  dailyUpdating=true;
  dailyControls();
  dailyFeedback.hidden=true;
@@ -1064,9 +1084,11 @@ async function updateDaily(body, feedback) {
   showDailyStatus(result,body.action!=='run');
   dailyFeedback.textContent=result.schedulerIssue?'操作后的定时状态尚未核实，请重新读取。':feedback(result);
   dailyFeedback.hidden=false;
+  return true;
  }catch(error){
   dailyFeedback.textContent=error.message;
   dailyFeedback.hidden=false;
+  return false;
  }finally{dailyUpdating=false;dailyControls()}
 }
 
@@ -1096,10 +1118,16 @@ async function refreshReminders(){
    button.onclick=async()=>{
     requestedDailyDate=day;
     window.fod.settings('soundlog');
-    await openingDaily;
-    if(settingsDialog.open&&dailyReady&&dailyDate.value===day){
-     await dailyCheckLog.onclick();
-     if(settingsDialog.open)dailyLogResult.scrollIntoView({block:'nearest'});
+    if(openingDaily)await openingDaily;
+    if(settingsDialog.open&&dailyReady){
+     if(dailyDate.value!==day&&[...dailyDate.options].some(opt=>opt.value===day))dailyDate.value=day;
+     if(dailyDate.value===day){
+      await dailyCheckLog.onclick();
+      if(settingsDialog.open)dailyLogResult.scrollIntoView({block:'nearest'});
+     }else{
+      dailyLogResult.hidden=false;
+      dailyLogResult.textContent='当前列表中暂未找到 '+day+'，请刷新设置后再核对。';
+     }
     }
    };
    box.append(button);
@@ -1198,7 +1226,10 @@ async function scanPublishingCLIs(verify=false) {
 }
 scanDailyCLIs.onclick=()=>scanPublishingCLIs();
 dailyDate.onchange=()=>{dailyLogResult.hidden=true;dailyControls()};
-dailyRun.onclick=async ()=>{await updateDaily({action:'run',date:dailyDate.value},()=> '已提交发布。关闭窗口后任务继续运行，可点击「查看实时终端监控」跟踪进展。');void checkRun();if(!publishMonitorPanel?.hidden)void pollPublishLive();};
+dailyRun.onclick=async ()=>{
+ const ok=await updateDaily({action:'run',date:dailyDate.value},()=> '已提交发布。关闭窗口后任务继续运行，可点击「查看实时终端监控」跟踪进展。');
+ if(ok){void checkRun();if(!publishMonitorPanel?.hidden)void pollPublishLive();}
+};
 settingsDialog.addEventListener('close',()=>{dailyReadId++;clearTimeout(dailyPoll)});
 
 /* ── Soundlog Publishing & Meeting-Minutes Live Monitor ───────────────── */
@@ -1225,7 +1256,7 @@ const pmClose = document.querySelector('#fod-pm-close');
 const dailyOpenMonitor = document.querySelector('#daily-open-monitor');
 
 const MONITOR_STEPS = {
- publish: ['取材核对', '研读提炼', '生成成果', '归档核验'],
+ publish: ['日结与取材', '研读提炼', '生成成果', '归档核验'],
  meeting: ['准备素材', '研读分析', '生成校验', '落盘完成'],
 };
 
@@ -1273,7 +1304,7 @@ function updatePublishPill(info, extraSec = 0) {
  } else if (health === 'failed') {
   publishPillText.textContent = (shortDate ? shortDate + ' ' : '') + label;
  } else if (health === 'completed' && shortDate) {
-  publishPillText.textContent = shortDate + ' 已发布';
+  publishPillText.textContent = shortDate + ' ' + (label === '已完成' ? '已发布' : label);
  } else {
   publishPillText.textContent = '发布监控';
  }
@@ -1406,10 +1437,12 @@ function renderMonitorPanel(mode, live, extraSec = 0) {
   : '最后更新：' + (live.lastActivityAt || (live.checkedAt ? live.checkedAt.slice(11, 16) : '—'));
  pmStats.textContent = '调用：' + (live.toolCalls || 0) + (live.errorCount ? ' · 报错 ' + live.errorCount : '');
  const stepIndex = live.stage === 'done' ? 5 : (live.stageIndex || 0);
+ const errorStep = stepIndex || 1;
  for (const li of pmSteps.querySelectorAll('li')) {
   const n = Number(li.dataset.step);
   li.classList.toggle('done', n < stepIndex || (!live.running && health === 'completed'));
   li.classList.toggle('active', live.running && n === stepIndex);
+  li.classList.toggle('error', !live.running && health === 'failed' && n === errorStep);
  }
  if (health === 'stalled') {
   pmCurrent.textContent = '⚠ 已超过 ' + formatSeconds(idle) + ' 无新终端输出，可能卡在模型响应或外部命令。当前步骤：' + (live.currentAction || live.stageLabel);
@@ -1480,6 +1513,7 @@ async function pollActiveMonitor() {
    if (finished) {
     void checkRun();
     void load();
+    void refreshReminders();
    }
    if (!publishMonitorPanel.hidden || live.running) {
     scheduleMonitorPoll(live.running ? 2000 : 6000);
@@ -1494,6 +1528,7 @@ async function pollActiveMonitor() {
    if (finished) {
     void checkRun();
     void load();
+    void refreshReminders();
    }
    if (!publishMonitorPanel.hidden || live.running) {
     scheduleMonitorPoll(live.running ? 2000 : 6000);

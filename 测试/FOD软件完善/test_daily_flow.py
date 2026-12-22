@@ -1,0 +1,293 @@
+"""Isolated end-to-end tests for Mode A unified daily flow."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / '测试/FOD后续')]
+from test_followup import seed, entry, DAY
+import fod_daily_flow as flow
+import fod_overview as overview
+import soundlog_daily_runner as daily
+from soundlog_memory import basic_memory_daily, product_view
+from soundlog_memory.store import write_json
+
+
+class DailyFlowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        env = patch.dict(os.environ, {'HOME': str(self.base), 'SOUNDLOG_BASIC_MEMORY_NOTES': ''})
+        env.start()
+        self.addCleanup(env.stop)
+        self.p, self.memory, self.farm, self.ledger, self.log, _ = seed(self.base)
+        self.empty_day = '2026-11-28'
+        self.empty_ledger = self.p.notes / '工作日结' / f'{self.empty_day}.md'
+
+    def test_scenario_a_quiet_day_full_flow_and_reuse(self):
+        features_home = self.p.root / '记忆库/运行/产品功能'
+        existing_derived = {
+            'schemaVersion': 1,
+            'reviewer': 'prior-agent',
+            'sourceResultId': 'product-old',
+            'topics': [],
+            'topicRelations': [],
+            'cleanDocuments': [],
+            'marks': [],
+            'intents': [],
+            'writingPlans': [],
+        }
+        write_json(features_home / 'derived-spec.json', existing_derived)
+        write_json(features_home / 'task-links.json', {'links': [], 'timeAnchors': {}})
+        self.p.save({'schemaVersion': 1, 'state': 'idle', 'dayHashes': {}, 'lastProducts': 'derived-keep', 'lastTaskVersion': 'tv-keep'})
+
+        with patch('soundlog_daily_runner.subprocess.Popen') as cli_run:
+            result = flow.run_flow(self.p, self.empty_day, self.log.parent, trigger='scheduled', cli='hermes')
+            cli_run.assert_not_called()
+
+        self.assertEqual(result['state'], 'published')
+        self.assertTrue(result['quietDay'])
+        self.assertEqual(result['engine'], 'fod-daily-flow')
+        self.assertFalse((self.p.home / 'active-daily-analysis.json').exists())
+        self.assertTrue(self.empty_ledger.is_file())
+        ledger_text = self.empty_ledger.read_text(encoding='utf-8')
+        self.assertIn(f'<!-- entry:fod-daily:quiet-{self.empty_day}:start -->', ledger_text)
+        self.assertTrue(flow.is_quiet_only({
+            'date': self.empty_day,
+            'audio': {'state': 'no_entries'},
+            'workLog': {'state': 'no_entries'},
+            'dailySummary': {'state': 'missing'},
+            'events': [],
+            'workLedger': {'state': 'available', 'content': ledger_text},
+        }))
+        # Existing derived-spec.json must NOT have its sourceResultId rewritten by a quiet day.
+        saved_derived = json.loads((features_home / 'derived-spec.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved_derived['sourceResultId'], 'product-old')
+        self.assertEqual(saved_derived['reviewer'], 'prior-agent')
+        self.assertEqual(self.p.state()['lastProducts'], 'derived-keep')
+
+        daily_note = self.p.notes / 'soundlog/daily' / f'{self.empty_day}.md'
+        self.assertTrue(daily_note.is_file())
+        days = {row['date']: row for row in product_view.results(self.p)['days']}
+        self.assertIn(self.empty_day, days)
+        self.assertIn('当日无新增录音', days[self.empty_day]['sections']['life'])
+        self.assertEqual(daily.source_changes(self.p, [self.empty_day]), {})
+
+        # Verify live_progress reflects quiet-day completion cleanly.
+        live = daily.live_progress(self.p)
+        self.assertEqual(live['health'], 'completed')
+        self.assertEqual(live['healthLabel'], '巡检留痕完成')
+        self.assertIn('已完成空日自动巡检留痕', live['currentAction'])
+        self.assertTrue(any(ev['label'] == '日结归档完成' for ev in live['events']))
+
+        # Re-running the same quiet day must reuse cleanly.
+        with patch('soundlog_daily_runner.subprocess.Popen') as cli_run:
+            second = flow.run_flow(self.p, self.empty_day, self.log.parent, trigger='scheduled', cli='hermes')
+            cli_run.assert_not_called()
+        self.assertEqual(second['state'], 'reused')
+
+        # Appending a real work entry triggers reminder and exits quiet mode.
+        self.empty_ledger.write_text(ledger_text + '\n' + entry('late-1', '补录工作进展'), encoding='utf-8')
+        self.assertEqual(daily.source_changes(self.p, [self.empty_day]), {self.empty_day: {'added': 1}})
+        updated_text = self.empty_ledger.read_text(encoding='utf-8')
+        self.assertFalse(flow.is_quiet_only({
+            'date': self.empty_day,
+            'audio': {'state': 'no_entries'},
+            'workLog': {'state': 'no_entries'},
+            'dailySummary': {'state': 'missing'},
+            'events': [],
+            'workLedger': {'state': 'available', 'content': updated_text},
+        }))
+
+    def test_is_quiet_only_blocks_unreadable_custom_h1_and_failed_ledger(self):
+        quiet_base = {
+            'date': self.empty_day,
+            'audio': {'state': 'no_entries'},
+            'workLog': {'state': 'no_entries'},
+            'dailySummary': {'state': 'missing'},
+            'events': [],
+            'workLedger': {'state': 'missing'},
+        }
+        for key in ('audio', 'workLog', 'workLedger', 'dailySummary'):
+            bad = {**quiet_base, key: {'state': 'unreadable'}}
+            self.assertFalse(flow.is_quiet_only(bad), key)
+        self.assertFalse(flow.is_quiet_only({**quiet_base, 'events': [{'state': 'unreadable'}]}))
+        self.assertFalse(flow.is_quiet_only(quiet_base, ledger_step={'state': 'failed'}))
+        self.assertFalse(flow.is_quiet_only(quiet_base, ledger_step={'state': 'partial', 'failedSources': []}))
+        self.assertFalse(flow.is_quiet_only(quiet_base, ledger_step={'state': 'ok', 'failedSources': ['codex']}))
+
+        custom_h1 = (
+            f"# 自定义标题\n\n"
+            f"<!-- entry:fod-daily:quiet-{self.empty_day}:start -->\n巡检\n"
+            f"<!-- entry:fod-daily:quiet-{self.empty_day}:end -->\n"
+        )
+        self.assertFalse(flow.is_quiet_only({**quiet_base, 'workLedger': {'state': 'available', 'content': custom_h1}}))
+
+    def test_scenario_b_text_only_day_invokes_hermes(self):
+        self.empty_ledger.write_text(entry('chat-1', '完成了方案讨论'), encoding='utf-8')
+        calls = []
+
+        def fake_ledger(pipeline, day, **kwargs):
+            calls.append(('ledger', day, kwargs['cli']))
+            return {'state': 'ok', 'addedCount': 1, 'placeholderWritten': False, 'failedSources': [], 'cli': kwargs['cli']}
+
+        def fake_cli_cmd(pipeline, cli, work_log):
+            calls.append(('cli', cli))
+            return ['/fake/hermes']
+
+        def fake_run(command, cwd, prompt, log_path, **kwargs):
+            calls.append(('run', command, 'SOUNDLOG_NO_SUBSTANTIVE_INPUT' in prompt, kwargs.get('append')))
+
+        with patch.object(flow, 'run_ledger_step', side_effect=fake_ledger), \
+             patch.object(daily, '_cli_command', side_effect=fake_cli_cmd), \
+             patch.object(daily, '_run_cli_process', side_effect=fake_run):
+            with self.assertRaises(ValueError):
+                flow.run_flow(self.p, self.empty_day, self.log.parent, trigger='scheduled', cli='hermes')
+        self.assertEqual(calls[0], ('ledger', self.empty_day, 'hermes'))
+        self.assertEqual(calls[1], ('cli', 'hermes'))
+        self.assertEqual(calls[2][0], 'run')
+        self.assertTrue(calls[2][3])
+        receipt = json.loads((self.p.home / 'daily-runs' / f'{self.empty_day}.json').read_text(encoding='utf-8'))
+        self.assertEqual(receipt['precheck']['workLedger']['state'], 'available')
+        self.assertEqual(receipt['ledgerStep']['state'], 'ok')
+
+    def test_ledger_failures_always_raise_record_receipt_and_allow_retry(self):
+        runner_script = self.memory / '运行环境/统一归档中心/daily_runner.py'
+        runner_script.parent.mkdir(parents=True, exist_ok=True)
+        runner_script.write_text('# stub\n', encoding='utf-8')
+        # status=failed with verification.status=not_checked MUST still raise & persist receipt!
+        payload = json.dumps({
+            'status': 'failed',
+            'added_count': 0,
+            'failed_sources': [],
+            'selected_cli': 'hermes',
+            'verification': {'status': 'not_checked'},
+            'error': 'CLI 退出码 1 token=sk-1234567890abcdefghijklmnop ' + str(self.base),
+        })
+        proc = type('Proc', (), {'returncode': 1, 'stdout': payload, 'stderr': ''})()
+        with patch.object(flow.subprocess, 'run', return_value=proc), \
+             patch.object(daily, 'deliver') as mock_deliver:
+            with self.assertRaisesRegex(RuntimeError, '工作日结归档失败'):
+                flow.run_flow(self.p, DAY, self.log.parent, trigger='scheduled', cli='hermes')
+            mock_deliver.assert_not_called()
+
+        receipt = json.loads((self.p.home / 'daily-runs' / f'{DAY}.json').read_text(encoding='utf-8'))
+        self.assertEqual(receipt['state'], 'failed')
+        self.assertEqual(receipt['failedStep'], 'ledger')
+        self.assertNotIn('sk-1234567890abcdefghijklmnop', receipt['error'])
+        self.assertNotIn(str(self.base), receipt['error'])
+        # Marker must be marked interrupted so active_analysis() does not report running.
+        self.assertIsNone(daily.active_analysis(self.p))
+
+        # fod_overview.tasks surfaces retry token and failedStep.
+        task = next(row for row in overview.tasks(self.p)['tasks'] if row['kind'] == 'daily')
+        self.assertEqual(task['state'], 'failed')
+        self.assertEqual(task['failedStep'], 'ledger')
+        self.assertIn('retry', task)
+
+        # Redaction check on live_progress too (including bare token= in legacy receipts).
+        write_json(self.p.home / 'daily-runs' / f'{DAY}.json', {
+            **receipt, 'error': 'failed token=abcdef1234567890 ' + str(self.base),
+        })
+        live = daily.live_progress(self.p)
+        self.assertNotIn('abcdef1234567890', json.dumps(live, ensure_ascii=False))
+        self.assertNotIn(str(self.base), json.dumps(live, ensure_ascii=False))
+
+    def test_quiet_day_preserves_orphaned_stale_task_links(self):
+        features_home = self.p.root / '记忆库/运行/产品功能'
+        stale_links = [{'id': 'lnk-1', 'relation': 'same_task', 'from': 'fact-missing-1', 'to': 'fact-missing-2',
+                        'reviewer': 'old', 'reason': 'stale'}]
+        write_json(features_home / 'task-links.json', stale_links)
+        res = flow.run_flow(self.p, self.empty_day, self.log.parent, trigger='scheduled', cli='hermes')
+        self.assertEqual(res['state'], 'published')
+        self.assertEqual(self.p.state()['state'], 'idle')
+        self.assertEqual(json.loads((features_home / 'task-links.json').read_text(encoding='utf-8')), stale_links)
+
+    def test_sync_archived_audio_self_heals_corrupt_and_rejects_symlink(self):
+        # Corrupt existing source JSON should be repaired cleanly.
+        dest = self.p.notes / 'soundlog/sources' / f'{DAY}.json'
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text('{corrupt', encoding='utf-8')
+        self.assertTrue(flow.sync_archived_audio(self.p, DAY))
+        _, loaded = basic_memory_daily.read_sources(self.p.notes, DAY)
+        self.assertEqual(loaded['date'], DAY)
+        # Already synced -> no-op.
+        self.assertFalse(flow.sync_archived_audio(self.p, DAY))
+
+        # Symlink in archive must be rejected safely without throwing.
+        idx = json.loads((self.p.audio_archive / 'latest.json').read_text(encoding='utf-8'))
+        real_path = self.p.audio_archive / idx['days'][DAY]['path']
+        real_copy = self.base / 'outside.json'
+        real_copy.write_bytes(real_path.read_bytes())
+        real_path.unlink()
+        real_path.symlink_to(real_copy)
+        dest.unlink()
+        self.assertFalse(flow.sync_archived_audio(self.p, DAY))
+        self.assertFalse(dest.exists())
+
+    def test_lock_contention_and_stale_pid_protection(self):
+        lock_file = self.p.home / 'daily-delivery.lock'
+        with lock_file.open('a') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError, '已在运行'):
+                flow.run_flow(self.p, self.empty_day, self.log.parent, cli='hermes')
+        # Stale marker with current live PID but unlocked file must NOT look running.
+        write_json(self.p.home / 'active-daily-analysis.json', {'pid': os.getpid(), 'date': DAY, 'snapshot': False})
+        self.assertIsNone(daily.active_analysis(self.p))
+
+    def test_cli_step_ledger_subprocess(self):
+        cmd = [
+            sys.executable, '-B', str(ROOT / 'scripts/fod_daily_flow.py'),
+            '--root', str(self.p.root),
+            '--work-log', str(self.log.parent),
+            '--date', self.empty_day,
+            '--step', 'ledger',
+            '--cli', 'hermes',
+        ]
+        env = {**os.environ, 'HOME': str(self.base), 'SOUNDLOG_BASIC_MEMORY_NOTES': str(self.p.notes)}
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out['step'], 'ledger')
+        self.assertEqual(out['state'], 'local_only')
+        self.assertTrue(self.empty_ledger.is_file())
+
+    def test_sync_legacy_memory_schedule_checks_available_and_backs_up(self):
+        hub = self.memory / '运行环境/统一归档中心'
+        hub.mkdir(parents=True, exist_ok=True)
+        (hub / 'daily_runner.py').write_text('# stub\n', encoding='utf-8')
+        cfg_path = hub / 'config.json'
+        write_json(cfg_path, {
+            'selected_cli': 'codex',
+            'clis': [
+                {'id': 'codex', 'available': True, 'path': '/bin/codex'},
+                {'id': 'hermes', 'available': False, 'path': ''},
+            ],
+            'schedule': {'enabled': True, 'hour': 10, 'minute': 10},
+        })
+        plist_dir = self.base / 'Library/LaunchAgents'
+        plist_dir.mkdir(parents=True, exist_ok=True)
+        legacy_plist = plist_dir / f'{flow.LEGACY_LABEL}.plist'
+        legacy_plist.write_text('<plist/>', encoding='utf-8')
+        fake_print = type('Proc', (), {'returncode': 0, 'stdout': 'state = not running', 'stderr': ''})()
+        fake_ok = type('Proc', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()
+        with patch.object(flow, 'ROOT', self.p.code), \
+             patch.object(flow.subprocess, 'run', side_effect=[fake_print, fake_ok, fake_ok]):
+            flow.sync_legacy_memory_schedule(self.p, disable_standalone=True, cli='hermes')
+        saved = json.loads(cfg_path.read_text(encoding='utf-8'))
+        # Unavailable hermes must NOT overwrite selected_cli.
+        self.assertEqual(saved['selected_cli'], 'codex')
+        self.assertFalse(saved['schedule']['enabled'])
+        self.assertFalse(legacy_plist.exists())
+        self.assertTrue((hub / 'logs' / f'{flow.LEGACY_LABEL}.plist.bak-pre-fod-unified').is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()

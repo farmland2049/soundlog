@@ -123,6 +123,7 @@ def exercise(root, module, binary_source, front=False):
         script = home/'scripts/soundlog_hub.py'
         if front:
             check = ("window.fod && document.body.classList.contains('fod-desktop') && dataLoaded && "
+                     "document.querySelector('#fod-tab-scope') && document.querySelector('#backup-details') && "
                      "('EXPECTED' === '' || ['2026-12-01','2026-12-02'].every(d=>data.pendingAudioDates?.includes(d)))")
         else:
             check = ("location.pathname.endsWith('/debug/') && document.querySelector('#main h1') && "
@@ -224,16 +225,23 @@ def exercise(root, module, binary_source, front=False):
         print(home.name, attempt+1, 'page loaded',flush=True)
 
 
+def run(binary):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        exercise(root,st.SOUND,binary,front=True)
+        for module in (st.SOUND,st.FARM,st.MEMORY):
+            exercise(root,module,binary)
+    return dict(launchesEach=2, secondLaunchReadback=True, appStartedServices=True,
+                crossMidnightDates=2, historyFileRendered=True, duplicateSkipped=True,
+                audioRangeVerified=True, workScopeAndBackupControlsRendered=True,
+                rendered=['fod','soundlog-debug','farmland','farmersmemory'])
+
+
 if __name__ == '__main__':
     if not __debug__:
         raise RuntimeError('Assertions required')
     if len(sys.argv) != 2:
         raise SystemExit('请提供已编译的 SoundlogCLI 路径')
-    with tempfile.TemporaryDirectory() as tmp:
-        exercise(Path(tmp).resolve(),st.SOUND,Path(sys.argv[1]).resolve(),front=True)
-        for module in (st.SOUND,st.FARM,st.MEMORY):
-            exercise(Path(tmp).resolve(),module,Path(sys.argv[1]).resolve())
+    result = run(Path(sys.argv[1]).resolve())
     write_json(HERE/'应用冷启动.json',dict(completedAt=datetime.now(timezone.utc).isoformat(),
-        syntheticOnly=True, temporaryBuilds=True, launchesEach=2, secondLaunchReadback=True,
-        appStartedServices=True, crossMidnightDates=2, historyFileRendered=True,
-        duplicateSkipped=True, audioRangeVerified=True, rendered=['fod','soundlog-debug','farmland','farmersmemory']))
+        syntheticOnly=True, temporaryBuilds=True, **result))
