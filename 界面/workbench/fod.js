@@ -576,6 +576,7 @@ window.fod = (() => {
     if (focusTab) byId('fod-tab-'+tab).focus();
     if (tab==='overview') refreshOverview(false);
     if (tab==='soundlog') window.dispatchEvent(new Event('fod:soundlog-settings'));
+    if (tab==='memory') void loadMemorySettings();
   }
 
   if (brandTop) {
@@ -670,6 +671,230 @@ window.fod = (() => {
       }
     };
   });
+  const memScanBtn = byId('fod-memory-scan');
+  const memGotoDaily = byId('fod-memory-goto-daily');
+  const memSourcesStatus = byId('fod-memory-sources-status');
+  const memSourcesList = byId('fod-memory-sources-list');
+  const memAddWrap = byId('fod-memory-add-wrap');
+  const memAddForm = byId('fod-memory-add-form');
+  const memAddName = byId('fod-memory-add-name');
+  const memAddPath = byId('fod-memory-add-path');
+  const memAddKind = byId('fod-memory-add-kind');
+  const memAddDesc = byId('fod-memory-add-desc');
+  const memLastRun = byId('fod-memory-last-run');
+  const memLastSources = byId('fod-memory-last-sources');
+  const memLedgerDate = byId('fod-memory-ledger-date');
+  const memRunLedgerBtn = byId('fod-memory-run-ledger');
+  const memLedgerStatus = byId('fod-memory-ledger-status');
+  const memHealth = byId('fod-memory-health');
+
+  function renderMemorySettings(data) {
+    if (!memSourcesList || !memLastRun || !memHealth) return;
+    if (!data || !data.available) {
+      const msg = (data && data.error) || '未找到正式 FarmersMemory 归档中心目录。';
+      memSourcesStatus.textContent = msg;
+      memSourcesList.replaceChildren();
+      memLastRun.textContent = msg;
+      memLastSources.replaceChildren();
+      memHealth.replaceChildren(line(document.createElement('div'), 'p', msg));
+      if (memScanBtn) memScanBtn.disabled = true;
+      if (memRunLedgerBtn) memRunLedgerBtn.disabled = true;
+      return;
+    }
+    if (memScanBtn) memScanBtn.disabled = false;
+    if (memRunLedgerBtn) memRunLedgerBtn.disabled = false;
+
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+    const enabledCount = sources.filter(s => s.enabled).length;
+    memSourcesStatus.textContent = `共 ${sources.length} 个来源，已启用 ${enabledCount} 个。`;
+    memSourcesList.replaceChildren();
+    for (const src of sources) {
+      const card = document.createElement('div');
+      card.className = 'fod-memory-source';
+      const head = document.createElement('div');
+      head.className = 'fod-memory-source-head';
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = Boolean(src.enabled);
+      box.onchange = async () => {
+        box.disabled = true;
+        try {
+          const updated = await api('/memory/sources/toggle', { id: src.id, enabled: box.checked });
+          renderMemorySettings(updated);
+        } catch (err) {
+          box.checked = !box.checked;
+          memSourcesStatus.textContent = err.message || '切换来源开关失败。';
+        } finally {
+          box.disabled = false;
+        }
+      };
+      label.append(box, document.createTextNode(src.name || src.id));
+      const meta = document.createElement('div');
+      meta.className = 'fod-memory-source-meta';
+      const badge = document.createElement('span');
+      badge.className = 'fod-memory-badge ' + (src.detected ? 'ok' : '');
+      badge.textContent = src.detected ? '已检测到' : '未检测到';
+      meta.append(badge);
+      if (src.custom) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'history-open';
+        del.textContent = '删除';
+        del.onclick = async () => {
+          if (!window.confirm(`确定删除自定义来源「${src.name || src.id}」？`)) return;
+          del.disabled = true;
+          try {
+            const updated = await api('/memory/sources/delete', { id: src.id });
+            renderMemorySettings(updated);
+          } catch (err) {
+            memSourcesStatus.textContent = err.message || '删除来源失败。';
+            del.disabled = false;
+          }
+        };
+        meta.append(del);
+      }
+      head.append(label, meta);
+      card.append(head);
+      if (src.path) line(card, 'small', '路径：' + src.path);
+      if (src.description) line(card, 'small', src.description);
+      memSourcesList.append(card);
+    }
+
+    const lr = data.lastRun;
+    const statusLabels = {
+      ok: '已完成',
+      partial: '部分完成',
+      skipped_no_items: '无新增会话',
+      skipped_no_changes: '无内容变化',
+      failed: '失败',
+      running: '运行中',
+    };
+    memLastSources.replaceChildren();
+    if (!lr) {
+      memLastRun.textContent = '尚无日结归档记录。';
+    } else {
+      const bits = [
+        lr.targetDate ? `目标日期 ${lr.targetDate}` : '',
+        statusLabels[lr.status] || lr.status || '未知状态',
+        lr.selectedCli ? `CLI：${lr.selectedCli}` : '',
+        Number.isFinite(lr.addedCount) ? `新增 ${lr.addedCount} 条` : '',
+        lr.failedSources && lr.failedSources.length ? `失败来源：${lr.failedSources.join('、')}` : '',
+        lr.error ? `错误：${lr.error}` : '',
+      ].filter(Boolean);
+      memLastRun.textContent = bits.join(' · ');
+      for (const [sid, info] of Object.entries(lr.sources || {})) {
+        const chip = document.createElement('span');
+        const st = info && info.status;
+        chip.className = 'fod-memory-badge ' + (st === 'ok' ? 'ok' : st === 'failed' || st === 'error' ? 'warn' : '');
+        const cnt = info && Number.isFinite(info.count) ? info.count : 0;
+        chip.textContent = `${sid}: ${st || 'unknown'}` + (cnt ? ` (${cnt})` : '');
+        memLastSources.append(chip);
+      }
+    }
+
+    if (memLedgerDate) {
+      const dates = Array.isArray(data.availableDates) ? data.availableDates : [];
+      const currentVal = memLedgerDate.value;
+      memLedgerDate.replaceChildren();
+      const target = data.targetDate || '';
+      const opts = dates.length ? dates : (target ? [target] : []);
+      for (const d of opts) {
+        const opt = document.createElement('option');
+        opt.value = d;
+        opt.textContent = d === target ? `${d}（昨天）` : d;
+        memLedgerDate.append(opt);
+      }
+      if (currentVal && opts.includes(currentVal)) memLedgerDate.value = currentVal;
+      else if (target && opts.includes(target)) memLedgerDate.value = target;
+    }
+
+    memHealth.replaceChildren();
+    const st = data.memoryStatus;
+    if (st) {
+      const row = document.createElement('div');
+      row.className = 'fod-info-row';
+      line(row, 'strong', st.notesExists ? '正式笔记目录可用' : '正式笔记目录不可访问');
+      line(row, 'small', `路径：${st.notesPath || '未配置'}`);
+      line(row, 'small', `工作日结 ${st.ledgerCount} 份 · 每日简报 ${st.dailyCount} 份`);
+      const dbText = st.dbExists
+        ? (st.indexReady ? `索引正常（${st.entityCount} 个实体，${st.dbSizeMB} MB）` : `数据库存在（${st.dbSizeMB} MB，索引未就绪）`)
+        : '未检测到本地索引数据库';
+      line(row, 'small', `SQLite 索引：${dbText}`);
+      memHealth.append(row);
+    }
+  }
+
+  async function loadMemorySettings() {
+    if (!memSourcesStatus) return;
+    memSourcesStatus.textContent = '正在读取来源与归档状态…';
+    try {
+      const response = await fetch(base + '/memory', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '读取记忆与归档设置失败。');
+      renderMemorySettings(data);
+    } catch (err) {
+      memSourcesStatus.textContent = err.message || '读取记忆与归档设置失败。';
+    }
+  }
+
+  if (memScanBtn) {
+    memScanBtn.onclick = async () => {
+      memScanBtn.disabled = true;
+      memSourcesStatus.textContent = '正在重新扫描本机客户端目录…';
+      try {
+        const updated = await api('/memory/sources/scan', {});
+        renderMemorySettings(updated);
+      } catch (err) {
+        memSourcesStatus.textContent = err.message || '扫描来源失败。';
+      } finally {
+        memScanBtn.disabled = false;
+      }
+    };
+  }
+  if (memGotoDaily) {
+    memGotoDaily.onclick = () => settings('soundlog', true);
+  }
+  if (memAddForm) {
+    memAddForm.onsubmit = async event => {
+      event.preventDefault();
+      const submit = event.submitter;
+      if (submit) submit.disabled = true;
+      memSourcesStatus.textContent = '正在添加自定义来源…';
+      try {
+        const updated = await api('/memory/sources/add', {
+          name: memAddName.value,
+          path: memAddPath.value,
+          kind: memAddKind.value,
+          description: memAddDesc.value,
+        });
+        renderMemorySettings(updated);
+        memAddForm.reset();
+        if (memAddWrap) memAddWrap.open = false;
+      } catch (err) {
+        memSourcesStatus.textContent = err.message || '添加来源失败。';
+      } finally {
+        if (submit) submit.disabled = false;
+      }
+    };
+  }
+  if (memRunLedgerBtn) {
+    memRunLedgerBtn.onclick = async () => {
+      const day = memLedgerDate ? memLedgerDate.value : '';
+      memRunLedgerBtn.disabled = true;
+      memLedgerStatus.textContent = day ? `正在启动 ${day} 的单步日结归档…` : '正在启动昨日单步日结归档…';
+      try {
+        await api('/memory/run-ledger', day ? { date: day } : {});
+        memLedgerStatus.textContent = '已启动后台单步日结归档，可在实时监控查看进度，完成后刷新本页查看新回执。';
+        window.dispatchEvent(new Event('fod:soundlog-settings'));
+      } catch (err) {
+        memLedgerStatus.textContent = err.message || '启动日结归档失败。';
+      } finally {
+        memRunLedgerBtn.disabled = false;
+      }
+    };
+  }
+
   document.querySelectorAll('[data-open-app],#fod-obsidian').forEach(launch=>{
     launch.onclick=async ()=>{
       const feedback=launch.parentElement.querySelector('[role="status"]');

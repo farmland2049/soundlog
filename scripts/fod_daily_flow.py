@@ -464,6 +464,7 @@ def run_flow(
     cli: str = 'hermes',
     step: str = 'all',
     ensure_daily: bool = True,
+    _from_worker: bool = False,
 ) -> dict:
     import soundlog_daily_runner as daily_runner
 
@@ -471,10 +472,23 @@ def run_flow(
         raise ValueError('未找到正式 FarmersMemory 笔记目录')
 
     pipeline.home.mkdir(parents=True, exist_ok=True)
+    result = None
     with (pipeline.home / 'daily-delivery.lock').open('a') as lock_handle:
         try:
             fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if trigger == 'scheduled':
+                import fod_daily_queue
+                queued = fod_daily_queue.enqueue(pipeline, [day], trigger='scheduled', step=step, start_worker=True)
+                return {
+                    'state': 'queued',
+                    'date': day,
+                    'trigger': trigger,
+                    'checkedAt': datetime.now(TIMEZONE).isoformat(),
+                    'engine': cli,
+                    'step': step,
+                    'pendingCount': queued['queue']['pendingCount'],
+                }
             raise ValueError('每日发布已在运行')
 
         marker = pipeline.home / 'active-daily-analysis.json'
@@ -521,7 +535,6 @@ def run_flow(
                     detail += f'（{failed_count} 个来源采集未完成）'
                 _append_flow_event(log_path, 'prepare', '日结归档完成', detail, is_error=bool(failed_count))
                 if step == 'ledger':
-                    completed = True
                     result = {
                         'state': ledger_summary['state'],
                         'date': day,
@@ -533,22 +546,23 @@ def run_flow(
                         'ledgerStep': ledger_summary,
                     }
                     write_json(receipt, result)
-                    return result
-                write_json(marker, {'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot, 'phase': 'publish'})
-            result = daily_runner.deliver(
-                pipeline,
-                day,
-                work_log,
-                trigger=trigger,
-                cli=cli,
-                ensure_daily=ensure_daily,
-                ledger_step=ledger_summary,
-                _lock_held=True,
-                _append_log=(step == 'all'),
-                _sync_audio=True,
-            )
-            completed = True
-            return result
+                    completed = True
+                else:
+                    write_json(marker, {'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot, 'phase': 'publish'})
+            if not completed:
+                result = daily_runner.deliver(
+                    pipeline,
+                    day,
+                    work_log,
+                    trigger=trigger,
+                    cli=cli,
+                    ensure_daily=ensure_daily,
+                    ledger_step=ledger_summary,
+                    _lock_held=True,
+                    _append_log=(step == 'all'),
+                    _sync_audio=True,
+                )
+                completed = True
         except BaseException:
             if marker.exists():
                 write_json(marker, {'interrupted': True})
@@ -556,6 +570,15 @@ def run_flow(
         finally:
             if completed:
                 marker.unlink(missing_ok=True)
+    if not _from_worker:
+        try:
+            import fod_daily_queue
+            qv = fod_daily_queue.queue_view(pipeline)
+            if not qv['paused'] and qv['pendingCount'] > 0:
+                fod_daily_queue.spawn_worker(pipeline)
+        except Exception:
+            pass
+    return result
 
 
 def main():

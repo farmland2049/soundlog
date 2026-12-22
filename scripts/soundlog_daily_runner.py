@@ -834,10 +834,50 @@ def available_days(pipeline):
     return target, sorted(d for d in dates if d <= target and re.fullmatch(r'\d{4}-\d{2}-\d{2}', d))
 
 
+def _dismissed_reminders_path(pipeline):
+    return pipeline.home/'dismissed-reminders.json'
+
+
+def _load_dismissed_reminders(pipeline):
+    path = _dismissed_reminders_path(pipeline)
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def dismiss_reminders(pipeline, changes=None):
+    _, dates = available_days(pipeline)
+    current = source_changes(pipeline, dates[-7:])
+    dismissed = _load_dismissed_reminders(pipeline)
+    targets = changes if isinstance(changes, dict) else current
+    for day, row in targets.items():
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(day)):
+            continue
+        added = row.get('added') if isinstance(row, dict) else (row if isinstance(row, int) else None)
+        if isinstance(added, int) and added > 0:
+            dismissed[str(day)] = added
+    # Prune entries outside recent 30 days to keep file tiny
+    if len(dismissed) > 60:
+        for old_day in sorted(dismissed)[:-60]:
+            dismissed.pop(old_day, None)
+    write_json(_dismissed_reminders_path(pipeline), dismissed)
+    return reminders(pipeline)
+
+
 def reminders(pipeline):
     try:
         _, dates = available_days(pipeline)
-        return {'changes': source_changes(pipeline, dates[-7:])}
+        changes = source_changes(pipeline, dates[-7:])
+        dismissed = _load_dismissed_reminders(pipeline)
+        filtered = {
+            day: row for day, row in changes.items()
+            if not (isinstance(row, dict) and row.get('added') and dismissed.get(day) == row.get('added'))
+        }
+        return {'changes': filtered}
     except daily_sources.ERRORS:
         return {'unavailable': True}
 
@@ -876,13 +916,20 @@ def schedule_view(pipeline):
             last_run.update(state='unknown' if issue else 'interrupted')
     target, dates = available_days(pipeline)
     changes = source_changes(pipeline, dates[-7:])
+    try:
+        import fod_daily_queue
+        queue = fod_daily_queue.queue_view(pipeline)
+    except Exception:
+        queue = {'paused': False, 'running': running, 'activeItem': None, 'pending': [], 'pendingCount': 0, 'history': [], 'pipelineStuck': None}
     return {'logPathMismatch': log_mismatches(config, pipeline.home/'daily-runs/launchd.log'),
             'sourceChanges': changes, 'schedulerIssue': issue,
             'enabled': None if issue else config is not None and job.returncode == 0, 'time': _clock(config),
             'cli': _configured_cli(config),
             'cliOptions': agent_runner.cli_options(),
-            'running': running, 'runningDate': (active_analysis(pipeline) or {}).get('date') if running else None,
+            'running': running or bool(queue.get('running')),
+            'runningDate': (active_analysis(pipeline) or {}).get('date') or (queue.get('activeItem') or {}).get('date') if (running or queue.get('running')) else None,
             'lastRun': last_run,
+            'queue': queue,
             'targetDate': target, 'availableDates': dates[::-1]}
 
 
@@ -907,8 +954,10 @@ def check_work_log(pipeline, day=None):
             'ledger': source_changes(pipeline, [day]).get(day, {}), **result}
 
 
-def start_manual(pipeline, day=None):
+def start_manual(pipeline, day=None, step='all'):
     from soundlog_memory.evidence import day_bounds
+    if step not in ('all', 'ledger', 'publish'):
+        raise ValueError('不支持的执行步骤')
     if day is not None:
         day_bounds(day)
         if day >= datetime.now(TIMEZONE).date().isoformat():
@@ -922,6 +971,8 @@ def start_manual(pipeline, day=None):
     runtime.mkdir(parents=True, exist_ok=True)
     command = ['/usr/bin/python3', str(Path(__file__).resolve()), '--root', str(getattr(pipeline, "code", pipeline.root)),
                '--work-log', str(work_log), '--cli', cli]
+    if step != 'all':
+        command.extend(['--step', step])
     if day is not None:
         command.extend(['--date', day])
     manual_log = runtime/'manual-launch.log'

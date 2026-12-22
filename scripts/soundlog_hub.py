@@ -14,6 +14,8 @@ import fod_overview
 import fod_devices
 import fod_search
 import fod_scope
+import fod_memory_settings
+import fod_daily_queue
 from launch_soundlog import WORKBENCH_VERSION
 from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, meeting_refiner, mount_trigger, product_view, question_runner, workbench_view
 from soundlog_memory.fod_worklog import WorkLogWorkbench
@@ -290,6 +292,8 @@ def handler(root,token):
      param=lambda key:params.get(key,[''])[0]
      if path==prefix+'/api/fod/reminders':
       self.reply(200,daily_runner.reminders(pipeline));return
+     if path==prefix+'/api/fod/memory':
+      self.reply(200,fod_memory_settings.state_view(pipeline));return
      if path==prefix+'/api/fod/coverage':
       self.reply(200,fod_devices.coverage(pipeline));return
      if path==prefix+'/api/fod/storage':
@@ -564,6 +568,7 @@ def handler(root,token):
    except (OSError,ValueError,KeyError):
     self.reply(409,{'error':'数据目录失联或已切换，请检查位置并重启工作台。'});return
    path=urlsplit(self.path).path
+   nonlocal manual_daily, manual_daily_date
    if path.startswith(prefix+'/api/fod/'):
     try:
      length=int(self.headers.get('Content-Length','0'))
@@ -574,14 +579,39 @@ def handler(root,token):
      if not isinstance(body,dict):raise ValueError('工作日志请求格式无效。')
      if path==prefix+'/api/fod/execute':
       result=fod_worklog.execute(**body)
+     elif path==prefix+'/api/fod/reminders/dismiss':
+      result=daily_runner.dismiss_reminders(pipeline,body.get('changes'))
      elif path==prefix+'/api/fod/save-month':
       result=fod_worklog.save_month(**body)
      elif path==prefix+'/api/fod/open' and body.get('app')=='obsidian':
       subprocess.run(['/usr/bin/open',fod_worklog.obsidian_uri()],check=True,timeout=12,capture_output=True)
       result={'opened':True}
+     elif path==prefix+'/api/fod/memory/sources/scan':
+      result=fod_memory_settings.scan_sources(pipeline)
+     elif path==prefix+'/api/fod/memory/sources/toggle':
+      result=fod_memory_settings.toggle_source(pipeline,body.get('id'),body.get('enabled'))
+     elif path==prefix+'/api/fod/memory/sources/add':
+      result=fod_memory_settings.add_source(
+       pipeline,
+       name=body.get('name',''),
+       path=body.get('path',''),
+       kind=body.get('kind','generic-dir'),
+       description=body.get('description',''),
+      )
+     elif path==prefix+'/api/fod/memory/sources/delete':
+      result=fod_memory_settings.delete_source(pipeline,body.get('id'))
+     elif path==prefix+'/api/fod/memory/run-ledger':
+      with daily_control_lock:
+       status=daily_status()
+       if status.get('schedulerIssue'):
+        self.reply(409,{'error':'未能确认定时状态，请重新读取后再试。'});return
+       if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')
+       day=body.get('date') or status.get('targetDate')
+       if not isinstance(day,str):raise ValueError('日期无效')
+       queued=fod_daily_queue.enqueue(pipeline,[day],trigger='manual',step='ledger',start_worker=True)
+       self.reply(202,{'accepted':True,'step':'ledger','date':day,'added':queued['added'],'skipped':queued['skipped'],'daily':daily_status()});return
      elif path==prefix+'/api/fod/open':
       apps={
-       'memory':(pipeline.notes.parent/'farmersmemory归档中心.app' if pipeline.notes and (pipeline.notes.parent/'farmersmemory归档中心.app').exists() else pipeline.code.parents[1]/'05-日常工具/farmersmemory/farmersmemory归档中心.app'),
        'farmland':pipeline.code.parent/'farmland/releases/Farmland.app',
       }
       app=apps.get(body['app'])
@@ -644,8 +674,48 @@ def handler(root,token):
      self.reply(400,{'error':str(error)})
     finally:cli_probe_lock.release()
     return
+   if urlsplit(self.path).path==prefix+'/api/daily-publishing/queue':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if not 0<length<=8192:raise ValueError('队列请求长度无效')
+     req=json.loads(self.rfile.read(length))
+     if not isinstance(req,dict):raise ValueError('队列请求格式无效')
+     action=req.get('action')
+     with daily_control_lock:
+      if action=='enqueue':
+       if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')
+       dates=req.get('dates')
+       step=req.get('step','all')
+       cli=daily_runner._configured_cli(daily_runner._agent_config(pipeline))
+       if not agent_runner._executable(cli):
+        raise ValueError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
+       res=fod_daily_queue.enqueue(pipeline,dates,trigger='manual',step=step,start_worker=True)
+       self.reply(202,{**res,'daily':daily_status()});return
+      if action=='stop':
+       pause_q=bool(req.get('pauseQueue',True))
+       if manual_daily is not None and manual_daily.poll() is None:
+        try:manual_daily.terminate()
+        except OSError:pass
+       res=fod_daily_queue.stop_current(pipeline,pause_queue=pause_q)
+       manual_daily=None;manual_daily_date=None
+       self.reply(200,{**res,'daily':daily_status()});return
+      if action in ('pause','resume'):
+       qv=fod_daily_queue.set_paused(pipeline,paused=(action=='pause'),resume_worker=True)
+       self.reply(200,{'queue':qv,'daily':daily_status()});return
+      if action=='remove':
+       qv=fod_daily_queue.remove_item(pipeline,req.get('id',''))
+       self.reply(200,{'queue':qv,'daily':daily_status()});return
+      if action=='clear':
+       qv=fod_daily_queue.clear_pending(pipeline)
+       self.reply(200,{'queue':qv,'daily':daily_status()});return
+      if action=='reset-pipeline':
+       res=fod_daily_queue.reset_stale_pipeline(pipeline)
+       self.reply(200,{**res,'daily':daily_status()});return
+      raise ValueError('不支持的队列操作')
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+     self.reply(400,{'error':str(error)})
+    return
    if urlsplit(self.path).path==prefix+'/api/daily-publishing':
-    nonlocal manual_daily, manual_daily_date
     try:
      length=int(self.headers.get('Content-Length','0'))
      if not 0<length<=2048:raise ValueError('每日发布设置长度无效')

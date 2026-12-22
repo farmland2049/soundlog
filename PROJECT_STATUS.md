@@ -7,6 +7,8 @@
 - 停用并备份旧的独立定时器 `com.qqiang.basicmemory.daily-archive`（保留归档中心手动独立运行能力），消除 04:00 vs 10:10 时序倒挂。后台读取坚果云日志仍需按实际 `errno=1` 权限结果核对授权。
 - 经双视角只读审核子 Agent 三轮审查并自修复（最终 **0 CRITICAL / 0 HIGH / 0 MEDIUM**）：补齐统一 `daily-delivery.lock` 与 `BaseException` 中断标记、`active_analysis` 锁核验、`run_ledger_step` 失败必报与失败回执重试、空日保护既有 `derived-spec.json`/`task-links.json`、损坏录音源 JSON 自愈与仅在统一流水线启用 `_sync_audio`、敏感凭据/路径脱敏、`codex`/`claude`/`hermes` 非交互后台 CLI 参数收紧，以及设置页/实时监控的 `ledgerStep`/`quietDay` 展示。
 - 验证通过：`test_daily_flow` 9 项、`test_archive_hub` 30 项、`test_stage` 13 项、`test_followup` 6 项、`test_cold` 7 项、`test_scheduler` 2 项、`SceneTests` 24 项、`ProductTests` 219 项、JS 语法检查、Playwright `browser_check` 107/107、`browser.py` 34/34 及 Mode A 界面监控探针。
+- 2026-12-22 进一步收口「记忆与归档」设置：新增 [fod_memory_settings.py](scripts/fod_memory_settings.py)，将多端会话来源开关/扫描/增删、最近日结归档回执与单步补跑（`--step ledger`）、以及轻量记忆库状态直接内嵌到 FOD「设置 → 记忆与归档」；移除 FOD 内 `farmersmemory归档中心.app` 跳转入口、停止旧后台 `server.py` 并删除独立 `.app` 包（底层归档脚本继续保留供模式 A 流水线调用）。
+- 2026-12-22 新增每日发布持久化队列、多选日期批量入队、停止当前发布与残留管线复位（[fod_daily_queue.py](scripts/fod_daily_queue.py)），以及首页晚到日结提醒「一键忽略」持久化。定时触发遇忙自动入队、单日失败自动清理该日残留状态不阻塞后续排队，设置页与实时监控面板均支持一键停止当前发布。
 
 ## 2026-12-21 FOD 阶段 2 · 上线准备
 

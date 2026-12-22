@@ -1042,7 +1042,9 @@ body.fod-hero-visible .fod-publish-pill[data-health="failed"] {
 #fod-matches summary { cursor:pointer; color:var(--fod-night); }
 .fod-scope { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0; padding:10px; border:1px solid var(--fod-line); border-radius:7px; }
 .fod-scope label { font-size:14px; }
-#fod-late:not([hidden]), #scope-list .fod-info-row > div { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+#fod-late-bar:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0; }
+#fod-late:not([hidden]), #scope-list .fod-info-row > div { display:flex; flex-wrap:wrap; gap:8px; margin:0; }
+#fod-late-dismiss { padding:5px 10px; font-size:12.5px; }
 #scope-preview .fod-info-row, #scope-list .fod-info-row { gap:10px; }
 #scope-preview p, #scope-list p { margin:0; line-height:1.65; white-space:pre-wrap; }
 #scope-preview .history-open { justify-self:start; }
@@ -1050,3 +1052,30 @@ body.fod-hero-visible .fod-publish-pill[data-health="failed"] {
 #scope-notice { min-height:1.5em; }
 #scope-date, #scope-module { padding:7px; border:1px solid var(--fod-line); border-radius:6px; }
 #fod-matches audio { max-width:100%; display:block; }
+.fod-memory-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0; }
+.fod-memory-list { display:grid; gap:8px; margin:10px 0; }
+.fod-memory-source { display:grid; gap:4px; padding:10px 12px; border:1px solid var(--fod-line); border-radius:8px; background:var(--fod-bg); }
+.fod-memory-source-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.fod-memory-source-head label { display:flex; align-items:center; gap:8px; font-weight:600; color:var(--fod-night); cursor:pointer; }
+.fod-memory-source-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.fod-memory-badge { font-size:11.5px; padding:2px 7px; border-radius:999px; background:#edf1f5; color:var(--fod-muted); }
+.fod-memory-badge.ok { background:#e6f4ec; color:#1f613d; }
+.fod-memory-badge.warn { background:#fdf0ee; color:#972e22; }
+.fod-memory-source small { color:var(--fod-muted); font-size:12.5px; line-height:1.45; overflow-wrap:anywhere; }
+.fod-memory-add { margin-top:12px; padding:10px 12px; border:1px dashed var(--fod-line); border-radius:8px; }
+.fod-memory-add summary { cursor:pointer; font-weight:600; color:var(--fod-night); }
+.fod-memory-form { display:grid; gap:10px; margin-top:10px; }
+.fod-memory-form label { display:grid; gap:4px; font-size:13px; color:var(--fod-night); }
+.fod-memory-form input, .fod-memory-form select { padding:7px 9px; border:1px solid var(--fod-line); border-radius:6px; font:inherit; }
+.fod-memory-chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
+.fod-memory-health { display:grid; gap:6px; }
+.fod-queue-box { margin-top:14px; padding:12px; border:1px solid var(--fod-line); border-radius:8px; background:var(--fod-bg); display:grid; gap:8px; }
+.fod-queue-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.fod-queue-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.fod-queue-list { display:grid; gap:6px; }
+.fod-queue-item { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border:1px solid var(--fod-line); border-radius:6px; background:#fff; font-size:13px; }
+.fod-multi-dates { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px; max-height:170px; overflow:auto; padding:6px 2px; }
+.fod-multi-dates label { display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer; padding:4px 6px; border-radius:6px; border:1px solid var(--fod-line); background:#fff; }
+.fod-stuck-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; border-radius:8px; border:1px solid rgba(185, 58, 44, 0.35); background:#fdf0ee; color:#972e22; font-size:13px; margin:8px 0; }
+.fod-danger-btn { border-color:rgba(185, 58, 44, 0.45); color:#972e22; background:#fdf0ee; }
+.fod-danger-btn:hover { background:#fbe2de; }
