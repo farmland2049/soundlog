@@ -47,14 +47,50 @@ function home() {
 }
 
 const resultsURL = new URL('../', location.href);
+const isEmbedded = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+if (isEmbedded) document.body.classList.add('embedded');
 if (new URLSearchParams(location.search).get('desktop') === '1') resultsURL.searchParams.set('desktop', '1');
 function pointToResults(link, url = resultsURL) {
  link.href = url.href;
- link.target = '_blank';
- link.rel = 'noopener';
+ if (isEmbedded) {
+  link.removeAttribute('target');
+  link.onclick = event => {
+   event.preventDefault();
+   const date = url.searchParams.get('date');
+   const view = url.hash ? url.hash.slice(1) : '';
+   window.parent.postMessage(
+    date ? { type: 'fod:open-date', date } : { type: 'fod:open-view', view: view || 'all' },
+    location.origin,
+   );
+  };
+ } else {
+  link.target = '_blank';
+  link.rel = 'noopener';
+ }
  return link;
 }
 pointToResults(document.querySelector('.fod-results-link'));
+if (isEmbedded) {
+ window.addEventListener('message', event => {
+  if (event.origin !== location.origin || event.source !== window.parent) return;
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'fod:pause-audio') {
+   if (playingAudio) playingAudio.pause();
+   return;
+  }
+  if (msg.type === 'fod:inspect-nav') {
+   if (typeof msg.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(msg.date)) daySelected = msg.date;
+   const nextRoute = typeof msg.route === 'string' && Object.hasOwn(pages, msg.route) ? msg.route : 'home';
+   if (location.hash === '#' + nextRoute) {
+    void render();
+    window.scrollTo(0, 0);
+   } else {
+    location.hash = nextRoute;
+   }
+  }
+ });
+}
 
 async function fileHistory() {
  const result = await api('history');

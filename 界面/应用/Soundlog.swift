@@ -348,12 +348,23 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
         return url.path == other.path
     }
 
+    private func openInspectInApp(_ url: URL) {
+        let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let rawRoute = parts?.fragment ?? "home"
+        let route = rawRoute.range(of: #"^[a-z]+$"#, options: .regularExpression) != nil ? rawRoute : "home"
+        let rawDate = parts?.queryItems?.first(where: { $0.name == "date" })?.value ?? ""
+        let date = rawDate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? rawDate : ""
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("window.fod?.openInspect?.({route:'\(route)',date:'\(date)'})", completionHandler: nil)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if isOtherSurface(url), navigationAction.targetFrame?.isMainFrame == true {
             decisionHandler(.cancel)
-            launchOtherSurface(url)
+            if isDebug { launchOtherSurface(url) }
+            else { openInspectInApp(url) }
             return
         }
         let mainFrame = navigationAction.targetFrame?.isMainFrame == true
@@ -363,7 +374,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = navigationAction.request.url, isServiceAddress(url) else { return nil }
-        if isOtherSurface(url) { launchOtherSurface(url) }
+        if isOtherSurface(url) {
+            if isDebug { launchOtherSurface(url) }
+            else { openInspectInApp(url) }
+        }
         else { NSWorkspace.shared.open(url) }
         return nil
     }

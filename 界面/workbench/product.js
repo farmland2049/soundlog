@@ -610,8 +610,8 @@ function dayTimeline(day, query, compact, showDate) {
 function pendingAudioNotice(day) {
  const box=el('article',undefined,'activity'), running=data.analysisDate===day;
  append(box,el('h3',running?'正在补充整理 '+day:'录音已归档，成果待更新'),el('p','已补录的原文尚未纳入 '+day+' 的会议纪要等成果。','quiet'));
- const raw=el('a','查看录音原文 ↗','history-open');
- raw.href=base+'/debug/?date='+encodeURIComponent(day)+'#days';raw.target='_blank';raw.rel='noopener';box.append(raw);
+ const raw=el('button','查看录音原文','history-open');
+ raw.type='button';raw.onclick=()=>window.fod.openInspect({route:'days',date:day});box.append(raw);
  const all=el('button','查看全部日期','history-open');all.onclick=()=>{document.querySelector('#date').value='';render()};box.append(all);
  if(!running){const button=el('button','补发该日成果','history-open');button.onclick=()=>{requestedDailyDate=day;window.fod.settings('soundlog')};box.append(button)}
  return box;
@@ -657,8 +657,7 @@ function renderFollowups(date,q){
 }
 function showLegacyHistoryLink() {
  if (location.hash !== '#history') return;
- window.history.replaceState(null, '', '#all');
- document.querySelector('#fod-legacy-history').hidden = false;
+ window.fod.openInspect({route:'history'});
 }
 
 let format='report';

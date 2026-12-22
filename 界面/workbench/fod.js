@@ -171,8 +171,51 @@ window.fod = (() => {
     return document.querySelector(`.fod-flow-section[data-section-view="${viewId}"]`);
   }
 
+  const inspectSection = byId('fod-inspect');
+  const inspectFrame = byId('fod-inspect-frame');
+  let inspectLoaded = false;
+
+  function setInspectMode(active) {
+    const on = Boolean(active);
+    document.body.classList.toggle('fod-on-inspect', on);
+    if (inspectSection) inspectSection.hidden = !on;
+    if (on) {
+      document.body.classList.remove('fod-hero-visible');
+      highlightNav('inspect');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      if (location.hash !== '#inspect') window.history.replaceState(null, '', '#inspect');
+    } else if (inspectLoaded && inspectFrame?.contentWindow) {
+      inspectFrame.contentWindow.postMessage({ type: 'fod:pause-audio' }, location.origin);
+    }
+  }
+
+  function openInspect(opts = {}) {
+    const route = typeof opts.route === 'string' && opts.route ? opts.route : 'home';
+    const date = typeof opts.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : '';
+    if (settingsDialog?.open) settingsDialog.close();
+    setInspectMode(true);
+    if (!inspectFrame) return;
+    if (!inspectLoaded) {
+      const rootPrefix = location.pathname.replace(/\/$/, '');
+      const params = new URLSearchParams({ embed: '1' });
+      if (isDesktop) params.set('desktop', '1');
+      if (date) params.set('date', date);
+      inspectFrame.src = `${rootPrefix}/debug/?${params.toString()}#${encodeURIComponent(route)}`;
+      inspectLoaded = true;
+    } else if (inspectFrame.contentWindow) {
+      inspectFrame.contentWindow.postMessage({ type: 'fod:inspect-nav', route, date }, location.origin);
+    }
+  }
+
   function scrollToView(viewId, smooth = true) {
     const clean = (viewId || 'all').replace(/^#/, '');
+    if (clean === 'inspect') {
+      openInspect({ route: 'home' });
+      return;
+    }
+    if (activeView === 'inspect' || document.body.classList.contains('fod-on-inspect')) {
+      setInspectMode(false);
+    }
     const target = sectionElement(clean);
     if (!target) return;
     highlightNav(clean);
@@ -188,6 +231,7 @@ window.fod = (() => {
 
   function updateHeroAndScrollSpy() {
     scrollRaf = 0;
+    if (activeView === 'inspect' || document.body.classList.contains('fod-on-inspect')) return;
     if (hero) {
       const rect = hero.getBoundingClientRect();
       const height = Math.max(rect.height, 1);
@@ -229,6 +273,11 @@ window.fod = (() => {
   function syncView(hash) {
     syncHeroDate();
     const clean = (hash || '').replace(/^#/, '');
+    if (clean === 'inspect') {
+      initialHashApplied = true;
+      openInspect({ route: 'home' });
+      return false;
+    }
     if (!initialHashApplied) {
       initialHashApplied = true;
       if (clean && clean !== 'all' && clean !== 'top' && sectionElement(clean)) {
@@ -237,7 +286,7 @@ window.fod = (() => {
         highlightNav('all');
         scheduleScrollSync();
       }
-    } else {
+    } else if (activeView !== 'inspect') {
       scheduleScrollSync();
     }
     return false;
@@ -582,12 +631,29 @@ window.fod = (() => {
   if (brandTop) {
     brandTop.addEventListener('click', event => {
       event.preventDefault();
+      if (activeView === 'inspect' || document.body.classList.contains('fod-on-inspect')) setInspectMode(false);
       highlightNav('all');
       scrollSpyLockUntil = Date.now() + 750;
       window.scrollTo({ top: 0, behavior: 'smooth' });
       window.history.replaceState(null, '', '#all');
     });
   }
+  byId('open-inspect-page')?.addEventListener('click', () => openInspect({ route: 'home' }));
+  byId('open-legacy-history')?.addEventListener('click', () => openInspect({ route: 'history' }));
+  window.addEventListener('message', event => {
+    if (event.origin !== location.origin || !inspectFrame || event.source !== inspectFrame.contentWindow) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'fod:open-date' && typeof msg.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(msg.date)) {
+      scrollToView('all', false);
+      if (dateSelect && [...dateSelect.options].some(opt => opt.value === msg.date)) {
+        dateSelect.value = msg.date;
+        dateSelect.dispatchEvent(new Event('change'));
+      }
+    } else if (msg.type === 'fod:open-view' && typeof msg.view === 'string') {
+      scrollToView(msg.view, false);
+    }
+  });
   const heroEnter = byId('fod-hero-enter');
   if (heroEnter) {
     heroEnter.addEventListener('click', () => scrollToView('all', true));
@@ -914,5 +980,5 @@ window.fod = (() => {
   highlightNav('all');
   scheduleScrollSync();
 
-  return {settings,syncView,scrollToView,toggleSidebar,setSidebarCollapsed,refresh};
+  return {settings,syncView,scrollToView,toggleSidebar,setSidebarCollapsed,refresh,openInspect};
 })();

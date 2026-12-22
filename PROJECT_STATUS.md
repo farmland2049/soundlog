@@ -9,6 +9,7 @@
 - 验证通过：`test_daily_flow` 9 项、`test_archive_hub` 30 项、`test_stage` 13 项、`test_followup` 6 项、`test_cold` 7 项、`test_scheduler` 2 项、`SceneTests` 24 项、`ProductTests` 219 项、JS 语法检查、Playwright `browser_check` 107/107、`browser.py` 34/34 及 Mode A 界面监控探针。
 - 2026-12-22 进一步收口「记忆与归档」设置：新增 [fod_memory_settings.py](scripts/fod_memory_settings.py)，将多端会话来源开关/扫描/增删、最近日结归档回执与单步补跑（`--step ledger`）、以及轻量记忆库状态直接内嵌到 FOD「设置 → 记忆与归档」；移除 FOD 内 `farmersmemory归档中心.app` 跳转入口、停止旧后台 `server.py` 并删除独立 `.app` 包（底层归档脚本继续保留供模式 A 流水线调用）。
 - 2026-12-22 新增每日发布持久化队列、多选日期批量入队、停止当前发布与残留管线复位（[fod_daily_queue.py](scripts/fod_daily_queue.py)），以及首页晚到日结提醒「一键忽略」持久化。定时触发遇忙自动入队、单日失败自动清理该日残留状态不阻塞后续排队，设置页与实时监控面板均支持一键停止当前发布。
+- 2026-12-22 收口 Soundlog 调试后台：经独立只读子 Agent 设计审核后，在 FOD 左侧「维护」分组新增全高 **「录音核查」** 页（同源 iframe 嵌入 `debug/?embed=1`，顶部紧凑子导航、双向 `postMessage` 切日期/切视图/离页暂停音频、隔离 scroll-spy），替换 FOD 内 3 处外跳链接；移除独立 `Soundlog 调试后台.app`，更新 [Soundlog.swift](界面/应用/Soundlog.swift) 并重建 `Farm One Day.app`（保留 `/debug/` 路由及测试兼容）。
 
 ## 2026-12-21 FOD 阶段 2 · 上线准备
 

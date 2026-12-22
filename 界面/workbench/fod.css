@@ -1079,3 +1079,7 @@ body.fod-hero-visible .fod-publish-pill[data-health="failed"] {
 .fod-stuck-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; border-radius:8px; border:1px solid rgba(185, 58, 44, 0.35); background:#fdf0ee; color:#972e22; font-size:13px; margin:8px 0; }
 .fod-danger-btn { border-color:rgba(185, 58, 44, 0.45); color:#972e22; background:#fdf0ee; }
 .fod-danger-btn:hover { background:#fbe2de; }
+body.fod-on-inspect #fod-hero, body.fod-on-inspect .fod-flow-section, body.fod-on-inspect #fod-flow-sections, body.fod-on-inspect #filters { display:none !important; }
+body.fod-on-inspect main { padding:0; max-width:none; }
+.fod-inspect-page { width:100%; height:calc(100vh - 62px); }
+.fod-inspect-page iframe { width:100%; height:100%; border:0; display:block; background:#f7f8f5; }

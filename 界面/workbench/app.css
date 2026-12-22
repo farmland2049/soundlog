@@ -10,3 +10,10 @@
   .topbar .fod-results-link { margin-left:auto; padding:7px; }
   .topbar:has(.fod-results-link) { flex-wrap:wrap; }
 }
+body.embedded .shell { display:block; min-height:100vh; }
+body.embedded .sidebar { position:sticky; top:0; z-index:20; width:auto; height:auto; transform:none; flex-direction:row; align-items:center; padding:8px 16px; border-right:0; border-bottom:1px solid var(--line); overflow-x:auto; }
+body.embedded .workspace { margin-left:0; width:100%; }
+body.embedded .sidebar .brand, body.embedded .sidebar .side-footer, body.embedded #menu, body.embedded .topbar .fod-results-link { display:none !important; }
+body.embedded .sidebar nav { display:flex; flex-direction:row; flex-wrap:wrap; gap:6px; margin:0; }
+body.embedded .sidebar .nav-item { width:auto; padding:6px 12px; font-size:13px; white-space:nowrap; }
+body.embedded .topbar { position:static; }
