@@ -880,6 +880,7 @@ refreshGarmin();
 
 const settingsDialog=document.querySelector('#settings-dialog'),settingsStatus=document.querySelector('#settings-status');
 document.querySelector('#open-settings').addEventListener('click',()=>window.fod.settings('soundlog'));
+document.querySelector('#fod-sidebar-settings')?.addEventListener('click',()=>window.fod.settings('soundlog'));
 let openingDaily;
 async function loadSoundlogSettings(){
  settingsStatus.textContent='';
@@ -1467,8 +1468,6 @@ settingsDialog.addEventListener('close',()=>{dailyReadId++;clearTimeout(dailyPol
 /* ── Soundlog Publishing & Meeting-Minutes Live Monitor ───────────────── */
 const publishPill = document.querySelector('#fod-publish-pill');
 const publishPillText = document.querySelector('#fod-publish-pill-text');
-const mmPill = document.querySelector('#fod-mm-pill');
-const mmPillText = document.querySelector('#fod-mm-pill-text');
 const publishMonitorPanel = document.querySelector('#fod-publish-monitor');
 const pmHeading = document.querySelector('#fod-pm-heading');
 const pmBadge = document.querySelector('#fod-pm-badge');
@@ -1522,47 +1521,81 @@ function computeHealth(info, extraSec = 0) {
  return { health: 'active', label: '正常执行', elapsed, idle };
 }
 
-function updatePublishPill(info, extraSec = 0) {
- if (!publishPill || !publishPillText || !info) return;
+function describePublishPill(info, extraSec = 0) {
+ if (!info) return null;
  const { health, label, idle } = computeHealth(info, extraSec);
- publishPill.dataset.health = health;
  const shortDate = info.date ? info.date.slice(5) : '';
+ let text = '任务监控';
  if (info.running) {
   const stepTag = info.stageIndex ? ' · ' + info.stageIndex + '/4 ' + (info.stageLabel || '') : '';
   const tail = health === 'stalled' ? ' · ' + formatSeconds(idle) + '无输出'
    : health === 'thinking' ? ' · 等待响应 ' + formatSeconds(idle)
    : (idle !== null ? ' · ' + formatSeconds(idle) + '前活跃' : '');
-  publishPillText.textContent = (health === 'stalled' ? '疑似卡住 ' : '发布中 ') + (shortDate || '') + stepTag + tail;
+  text = (health === 'stalled' ? '疑似卡住 ' : '发布中 ') + (shortDate || '') + stepTag + tail;
  } else if (health === 'failed') {
-  publishPillText.textContent = (shortDate ? shortDate + ' ' : '') + label;
+  text = (shortDate ? shortDate + ' ' : '') + label;
  } else if (health === 'completed' && shortDate) {
-  publishPillText.textContent = shortDate + ' ' + (label === '已完成' ? '已发布' : label);
- } else {
-  publishPillText.textContent = '发布监控';
+  text = shortDate + ' ' + (label === '已完成' ? '已发布' : label);
  }
- publishPill.title = (info.date ? info.date + ' · ' : '') + label + (info.currentAction ? ' — ' + info.currentAction : '');
+ const tip = '发布：' + (info.date ? info.date + ' · ' : '') + label + (info.currentAction ? ' — ' + info.currentAction : '');
+ return { mode: 'publish', running: Boolean(info.running), health, label, text, tip };
+}
+
+function describeMeetingPill(info, extraSec = 0) {
+ if (!info) return null;
+ const { health, label, idle } = computeHealth(info, extraSec);
+ const shortTitle = info.title ? (info.title.length > 8 ? info.title.slice(0, 8) + '…' : info.title) : '';
+ const shortDate = info.date ? info.date.slice(5) : '';
+ let text = '任务监控';
+ if (info.running) {
+  const stepTag = info.stageIndex ? ' · ' + info.stageIndex + '/4 ' + (info.stageLabel || '') : '';
+  const tail = health === 'stalled' ? ' · ' + formatSeconds(idle) + '无输出'
+   : health === 'thinking' ? ' · 等待响应 ' + formatSeconds(idle)
+   : (idle !== null ? ' · ' + formatSeconds(idle) + '前活跃' : '');
+  text = (health === 'stalled' ? '纪要卡住 ' : '梳理中 ') + (shortTitle || shortDate) + stepTag + tail;
+ } else if (health === 'failed') {
+  text = (shortTitle ? shortTitle + ' ' : '') + label;
+ } else if (health === 'completed' && (shortTitle || shortDate)) {
+  text = (shortTitle || shortDate) + ' 已梳理';
+ }
+ const tip = '纪要：' + ([info.date, info.title, label].filter(Boolean).join(' · ') || '空闲') + (info.currentAction ? ' — ' + info.currentAction : '');
+ return { mode: 'meeting', running: Boolean(info.running), health, label, text, tip };
+}
+
+function updateCombinedPill(extraPub = 0, extraMm = 0) {
+ if (!publishPill || !publishPillText) return;
+ const pub = describePublishPill(publishLiveData, extraPub);
+ const mm = describeMeetingPill(meetingLiveData, extraMm);
+ const items = [pub, mm].filter(Boolean);
+ if (!items.length) {
+  publishPill.dataset.health = 'idle';
+  publishPillText.textContent = '任务监控';
+  publishPill.title = '查看每日发布与会议纪要实时监控';
+  return;
+ }
+ const severity = { stalled: 5, failed: 4, thinking: 3, active: 2, completed: 1, idle: 0 };
+ const runningItems = items.filter(item => item.running);
+ const chosen = runningItems.length
+  ? runningItems.sort((a, b) => (severity[b.health] || 0) - (severity[a.health] || 0))[0]
+  : items.slice().sort((a, b) => {
+     const diff = (severity[b.health] || 0) - (severity[a.health] || 0);
+     if (diff !== 0) return diff;
+     if (a.mode === 'publish') return -1;
+     return 1;
+    })[0];
+ publishPill.dataset.health = chosen.health;
+ publishPillText.textContent = chosen.text + (runningItems.length > 1 ? ' · +1' : '');
+ publishPill.title = items.map(item => item.tip).join('\n');
+}
+
+function updatePublishPill(info, extraSec = 0) {
+ if (info) publishLiveData = info;
+ updateCombinedPill(extraSec, 0);
 }
 
 function updateMeetingPill(info, extraSec = 0) {
- if (!mmPill || !mmPillText || !info) return;
- const { health, label, idle } = computeHealth(info, extraSec);
- mmPill.dataset.health = health;
- const shortTitle = info.title ? (info.title.length > 8 ? info.title.slice(0, 8) + '…' : info.title) : '';
- const shortDate = info.date ? info.date.slice(5) : '';
- if (info.running) {
-  const stepTag = info.stageIndex ? ' · ' + info.stageIndex + '/4 ' + (info.stageLabel || '') : '';
-  const tail = health === 'stalled' ? ' · ' + formatSeconds(idle) + '无输出'
-   : health === 'thinking' ? ' · 等待响应 ' + formatSeconds(idle)
-   : (idle !== null ? ' · ' + formatSeconds(idle) + '前活跃' : '');
-  mmPillText.textContent = (health === 'stalled' ? '纪要卡住 ' : '梳理中 ') + (shortTitle || shortDate) + stepTag + tail;
- } else if (health === 'failed') {
-  mmPillText.textContent = (shortTitle ? shortTitle + ' ' : '') + label;
- } else if (health === 'completed' && (shortTitle || shortDate)) {
-  mmPillText.textContent = (shortTitle || shortDate) + ' 已梳理';
- } else {
-  mmPillText.textContent = '纪要监控';
- }
- mmPill.title = [info.date, info.title, label].filter(Boolean).join(' · ') + (info.currentAction ? ' — ' + info.currentAction : '');
+ if (info) meetingLiveData = info;
+ updateCombinedPill(0, extraSec);
 }
 
 function syncMonitorChrome() {
@@ -1583,10 +1616,10 @@ function syncMonitorChrome() {
   }
  }
  if (pmJobPicker) pmJobPicker.hidden = monitorMode !== 'meeting' || pmJobPicker.options.length === 0;
- if (pmCancel) pmCancel.hidden = !(monitorMode === 'meeting' && meetingLiveData?.running);
+ const runningNow = monitorMode === 'meeting' ? meetingLiveData?.running : publishLiveData?.running;
+ if (pmCancel) pmCancel.hidden = !runningNow;
  const open = !publishMonitorPanel.hidden;
- publishPill?.setAttribute('aria-expanded', String(open && monitorMode === 'publish'));
- mmPill?.setAttribute('aria-expanded', String(open && monitorMode === 'meeting'));
+ publishPill?.setAttribute('aria-expanded', String(open));
 }
 
 function syncMeetingJobPicker(live) {
@@ -1711,16 +1744,11 @@ function ensureMonitorTicker() {
    monitorTickTimer = null;
    return;
   }
-  if (pubRunning) {
-   const extra = Math.floor((Date.now() - publishLiveFetchedAt) / 1000);
-   updatePublishPill(publishLiveData, extra);
-   if (!publishMonitorPanel.hidden && monitorMode === 'publish') renderMonitorPanel('publish', publishLiveData, extra);
-  }
-  if (mmRunning) {
-   const extra = Math.floor((Date.now() - meetingLiveFetchedAt) / 1000);
-   updateMeetingPill(meetingLiveData, extra);
-   if (!publishMonitorPanel.hidden && monitorMode === 'meeting') renderMonitorPanel('meeting', meetingLiveData, extra);
-  }
+  const extraPub = pubRunning ? Math.floor((Date.now() - publishLiveFetchedAt) / 1000) : 0;
+  const extraMm = mmRunning ? Math.floor((Date.now() - meetingLiveFetchedAt) / 1000) : 0;
+  updateCombinedPill(extraPub, extraMm);
+  if (pubRunning && !publishMonitorPanel.hidden && monitorMode === 'publish') renderMonitorPanel('publish', publishLiveData, extraPub);
+  if (mmRunning && !publishMonitorPanel.hidden && monitorMode === 'meeting') renderMonitorPanel('meeting', meetingLiveData, extraMm);
  }, 1000);
 }
 
@@ -1810,12 +1838,14 @@ function closeMonitor() {
 }
 
 publishPill?.addEventListener('click', () => {
- if (!publishMonitorPanel.hidden && monitorMode === 'publish') closeMonitor();
- else openMonitor('publish');
-});
-mmPill?.addEventListener('click', () => {
- if (!publishMonitorPanel.hidden && monitorMode === 'meeting') closeMonitor();
- else openMonitor('meeting');
+ if (!publishMonitorPanel.hidden) {
+  closeMonitor();
+  return;
+ }
+ const mmUrgent = Boolean(meetingLiveData?.running || (meetingLiveData?.health === 'failed' && !publishLiveData?.running));
+ const pubUrgent = Boolean(publishLiveData?.running || publishLiveData?.health === 'failed');
+ const nextMode = mmUrgent && !pubUrgent ? 'meeting' : (pubUrgent ? 'publish' : monitorMode);
+ openMonitor(nextMode || 'publish');
 });
 for (const tab of pmTabs) {
  tab.addEventListener('click', () => {
