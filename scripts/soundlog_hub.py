@@ -17,7 +17,7 @@ import fod_scope
 import fod_memory_settings
 import fod_daily_queue
 from launch_soundlog import WORKBENCH_VERSION
-from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, meeting_refiner, mount_trigger, product_view, question_runner, workbench_view
+from soundlog_memory import agent_runner, cli_diagnostics, delivery_lookup, garmin_events, meeting_refiner, memory_lookup, mount_trigger, product_view, question_runner, workbench_view
 from soundlog_memory.fod_worklog import WorkLogWorkbench
 from soundlog_memory.store import write_json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -87,6 +87,7 @@ def handler(root,token):
  scan_lock=threading.Lock()
  run_lock=threading.Lock()
  answer_lock=threading.Lock()
+ memory_answer_lock=threading.Lock()
  question_lock=threading.Lock()
  question_queue=deque()
  question_jobs={}
@@ -324,6 +325,8 @@ def handler(root,token):
     if path==prefix+'/api/garmin-health':
      from soundlog_memory.garmin_health import read
      self.reply(200,read(pipeline.notes));return
+    if path==prefix+'/api/garmin-events/options':
+     self.reply(200,{'options':garmin_events.options()});return
     if path==prefix+'/api/products':
      self.reply(200,daily_runner.reading_results(pipeline));return
     if path==prefix+'/api/delivery-search':
@@ -538,6 +541,32 @@ def handler(root,token):
     except (BrokenPipeError,ConnectionResetError):pass
   def do_POST(self):
    if not self.allowed():self.send_error(404);return
+   path=urlsplit(self.path).path
+   if path in {prefix+'/api/'+name for name in ('garmin-events','memory-search','memory-excerpt','memory-explain')}:
+    action=path.rsplit('/',1)[-1]
+    model_lock=False
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if self.headers.get_content_type()!='application/json' or not 0<length<=4096:
+      raise ValueError('只接受本机页面的 JSON 请求。')
+     body=json.loads(self.rfile.read(length))
+     if action=='garmin-events':result=garmin_events.query(pipeline.notes,body)
+     elif action=='memory-search':result=memory_lookup.search(pipeline.notes,body)
+     elif action=='memory-excerpt':result=memory_lookup.open_excerpt(pipeline.notes,body)
+     else:
+      if not isinstance(body,dict) or body.pop('allowModel',None) is not True:
+       raise ValueError('请先确认将匹配片段交给已配置的模型整理。')
+      model_lock=memory_answer_lock.acquire(blocking=False)
+      if not model_lock:
+       self.reply(409,{'error':'已有一项记忆整理正在运行。'});return
+      result=memory_lookup.explain(pipeline,body)
+     self.reply(200,result)
+    except (ValueError,TypeError) as error:self.reply(400,{'error':str(error)})
+    except OSError:self.reply(409,{'error':'本机来源暂不可读，请重试。'})
+    except RuntimeError as error:self.reply(502,{'error':str(error)})
+    finally:
+     if model_lock:memory_answer_lock.release()
+    return
    scope_prefix=prefix+'/api/fod/scope/'
    if urlsplit(self.path).path.startswith(scope_prefix):
     try:
@@ -819,7 +848,8 @@ def handler(root,token):
    try:
     with question_lock:pending=bool(question_jobs)
     with meeting_refine_lock:refining=bool(meeting_refine_active)
-    if time.monotonic()-last_access>=90 and not answer_lock.locked() and not pending and not refining:
+    if (time.monotonic()-last_access>=90 and not answer_lock.locked()
+        and not memory_answer_lock.locked() and not pending and not refining):
      server.shutdown()
      return
    finally:

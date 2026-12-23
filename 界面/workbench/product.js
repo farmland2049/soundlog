@@ -535,6 +535,136 @@ function garminCard(day, query) {
  return card;
 }
 
+async function localLookup(action, payload) {
+ const response = await fetch(base + '/api/' + action, {
+  method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+ });
+ const result = await response.json();
+ if (!response.ok) throw Error(result.error || '读取失败');
+ return result;
+}
+
+const markerLabels = {marked:'已标记', declined:'明确选否', unmarked:'该项未标记', unsynced:'日期未同步'};
+
+function lookupTable(title, headings, rows) {
+ const table = el('table', undefined, 'local-lookup-table');
+ table.append(el('caption', title));
+ const header = el('tr');
+ for (const label of headings) {
+  const cell = el('th', label);
+  cell.scope = 'col';
+  header.append(cell);
+ }
+ const body = el('tbody');
+ for (const row of rows) {
+  const tr = el('tr');
+  for (const [index, value] of row.entries()) {
+   const cell = el(index ? 'td' : 'th', String(value));
+   if (!index) cell.scope = 'row';
+   tr.append(cell);
+  }
+  body.append(tr);
+ }
+ append(table, append(el('thead'), header), body);
+ const wrapper = append(el('div', undefined, 'local-lookup-scroll'), table);
+ wrapper.tabIndex = 0;
+ wrapper.setAttribute('role', 'region');
+ wrapper.setAttribute('aria-label', title);
+ return wrapper;
+}
+
+let garminLookupPanel;
+function garminLookup() {
+ if (garminLookupPanel) return garminLookupPanel;
+ const form = el('form', undefined, 'lookup-form');
+ const question = el('input'), marker = el('select'), start = el('input'), end = el('input');
+ question.placeholder = '例如：最近半个月哪天记了头痛？';
+ question.maxLength = 240;
+ start.type = end.type = 'date';
+ marker.append(new Option('偏头痛', 'migraine'));
+ const find = el('button', '查记录', 'history-open');
+ const compare = el('button', '看同期对照', 'history-open');
+ find.type = 'submit';
+ compare.type = 'button';
+ const results = el('div', undefined, 'local-lookup-results');
+ results.setAttribute('aria-live','polite');
+ garminLookupPanel = append(el('section', undefined, 'activity local-lookup-panel'),
+  el('h2', '佳明记录查询'), form, results);
+ append(form, append(el('label', '问题（可选）'), question),
+  append(el('div', undefined, 'lookup-dates'), append(el('label', '佳明项目'), marker),
+   append(el('label', '开始日期'), start), append(el('label', '结束日期'), end)),
+  append(el('div', undefined, 'local-lookup-actions'), find, compare));
+ fetch(base + '/api/garmin-events/options').then(response => {
+  if (!response.ok) throw Error();
+  return response.json();
+ }).then(result => {
+  const choice = marker.value;
+  marker.replaceChildren(...result.options.map(item => new Option(item.label, item.id)));
+  marker.value = choice;
+ }).catch(() => {});
+
+ function show(result) {
+  const counts = result.counts;
+  const days = result.rows.length;
+  results.replaceChildren(
+   el('p', result.from + ' 至 ' + result.to + '（含） · 佳明生活方式日志覆盖 ' + (days-counts.unsynced) + '/' + days + ' 天', 'quiet'),
+   el('h3', result.label + (result.dates.length ? '有 ' + result.dates.length + ' 天标记' : '在已同步日期里没有标记')),
+   el('p', result.dates.join('、') || '可展开核对逐日同步状态。'));
+  const source = append(el('details'), el('summary','逐日状态与来源'),
+   el('p','佳明生活方式日志 · ' + result.sourceItem + '。明确选否 ' + counts.declined +
+    ' 天，该项未标记 ' + counts.unmarked + ' 天，日期未同步 ' + counts.unsynced + ' 天。','quiet'),
+   lookupTable('生活方式日志', ['日期', '状态'], result.rows.map(row => [row.date, markerLabels[row.state]])));
+  if (result.mode === 'compare') {
+   const cell = (value, unit) => value == null ? '缺数据' : value + ' ' + unit;
+   const columnNames = result.columns.map(column => column.label);
+   const groups = result.groups.filter(group => group.days).map(group => [
+    markerLabels[group.state] + '（' + group.days + ' 天）',
+    group.weekendDays + '/' + group.days,
+    ...result.columns.map(column => {
+     const metric = group.metrics[column.id];
+     return cell(metric.median, column.unit) + '（' + metric.days + '/' + group.days + ' 天）';
+    }),
+    group.activityDays + '/' + group.days
+   ]);
+   results.append(el('p','佳明每日指标覆盖 ' + result.dailyCoverage + '/' + days +
+    ' 天。睡眠按佳明归属日显示前一晚记录，压力是全天平均。','quiet'));
+   if (groups.length) results.append(lookupTable('各组中位数（括号内是有数据的天数）',
+    ['日志状态','周末天数',...columnNames,'有运动记录'], groups));
+   const rows = result.rows.map(row => [
+    row.date, markerLabels[row.state], ...result.columns.map(col => cell(row.metrics[col.id], col.unit)),
+    row.activities.length ? row.activities.map(item => item.sport +
+     (item.minutes == null ? '' : ' ' + item.minutes + ' 分钟')).join('、') : '无活动记录'
+   ]);
+   results.append(lookupTable('同期逐日对照', ['日期','日志状态',...columnNames,'运动'], rows),
+    el('p','对照按日志标记状态分组。相邻日期的标记可能来自同一次事件。','quiet'));
+  }
+  results.append(source);
+ }
+
+ async function run(mode) {
+  const text = question.value.trim();
+  find.disabled = compare.disabled = true;
+  results.replaceChildren(el('p','正在读取本机记录…','quiet'));
+  try {
+   const result = await localLookup('garmin-events', {
+    question:text, event:marker.value, mode, from:start.value, to:end.value
+   });
+   marker.value = result.event;
+   start.value = result.from;
+   end.value = result.to;
+   if (question.value.trim() === text) question.value = '';
+   show(result);
+  } catch (error) {
+   results.replaceChildren(el('p',error.message,'empty'));
+  } finally {
+   find.disabled = compare.disabled = false;
+  }
+ }
+ form.onsubmit = event => { event.preventDefault(); void run('find'); };
+ compare.onclick = () => void run('compare');
+ return garminLookupPanel;
+}
+
 function syncDateOptions() {
  const select=document.querySelector('#date');
  const dates=new Set([...data.days.map(day=>day.date),...(data.pendingAudioDates||[])]);
@@ -719,6 +849,7 @@ function renderSingleView(targetView, date, q) {
    if (view !== 'health') dayTimeline(day,q,view==='all',!hasBrief);
   }
   if (!out.children.length) out.append(el('p',q?'未找到匹配内容。':view==='health'?(garminRequest?'正在读取佳明数据…':garminHealth?.state==='unreadable'?'暂时无法读取佳明数据，可点击刷新。':'所选日期没有已整理的健康记录。'):'所选日期没有带时间的活动记录。','empty'));
+  if (view==='health') out.prepend(garminLookup());
   return;
  }
  if(['meeting','conversation','event','actions'].includes(view)){
@@ -1907,13 +2038,111 @@ dailyOpenMonitor?.addEventListener('click', () => {
  openMonitor('publish');
 });
 
+function showMemoryLookup() {
+ const panel = el('section');
+ const form = el('form', undefined, 'activity lookup-form');
+ const scope = el('select'), words = el('input'), start = el('input'), end = el('input');
+ for (const [label,value] of [['全部记忆笔记','all'],['长期记忆','memory'],['工作日结','ledger'],['Soundlog 笔记','soundlog']])
+  scope.append(new Option(label,value));
+ words.maxLength = 160;
+ words.placeholder = '例如：统一归档';
+ start.type = end.type = 'date';
+ const search = el('button','搜索记忆库','history-open');
+ search.type = 'submit';
+ const results = el('section');
+ results.setAttribute('aria-live','polite');
+ append(form, append(el('label','记忆范围'),scope), append(el('label','关键词'),words),
+  append(el('div',undefined,'lookup-dates'), append(el('label','开始日期'),start),
+   append(el('label','结束日期'),end)), search);
+ append(panel, form, results);
+
+ function sourceCard(row) {
+  const card = append(el('article',undefined,'activity lookup-result'),
+   el('p',[row.source,row.date].filter(Boolean).join(' · '),'quiet'),
+   el('h3',row.title), el('p',row.excerpt,'lookup-text'));
+  const source = append(el('details'),el('summary','查看笔记原文片段'));
+  const original = el('p',undefined,'lookup-text');
+  append(source, original, el('p',row.permalink || row.locator.path,'quiet'));
+  source.ontoggle = async () => {
+   if (!source.open || source.dataset.loaded) return;
+   source.dataset.loaded = '1';
+   original.textContent = '正在读取…';
+   try {
+    const excerpt = await localLookup('memory-excerpt',row.locator);
+    original.textContent = '从第 ' + excerpt.fromLine + ' 行开始\n' + excerpt.content;
+   } catch (error) {
+    original.textContent = error.message;
+    delete source.dataset.loaded;
+   }
+  };
+  card.append(source);
+  return card;
+ }
+
+ let revision = 0;
+ form.onsubmit = async event => {
+  event.preventDefault();
+  const ticket = ++revision;
+  const request = {query:words.value.trim(),scope:scope.value,from:start.value,to:end.value};
+  search.disabled = true;
+  results.replaceChildren(el('p','正在查找本机笔记…','quiet'));
+  try {
+   const result = await localLookup('memory-search',request);
+   if (ticket !== revision) return;
+   const sources = Object.entries(result.sources).filter(([,count])=>count).map(([name,count])=>name+' '+count+' 篇');
+   const status = '命中 ' + result.total + ' 篇，显示 ' + result.matches.length + ' 篇' +
+    (sources.length ? ' · ' + sources.join('、') : '') +
+    (result.limited || result.skipped ? ' · 有部分笔记未能扫描' : '');
+   results.replaceChildren(el('p',status,'quiet'));
+   if (!result.matches.length) return;
+   const explain = el('button','用模型整理说明','history-open');
+   explain.type = 'button';
+   const answer = el('div');
+   results.append(append(el('div',undefined,'activity local-lookup-panel'),
+    el('p','此操作会把搜索词和最多六条摘录发给 Hermes 配置的模型。','quiet'),explain,answer),
+    ...result.matches.map(sourceCard));
+   explain.onclick = async () => {
+    explain.disabled = true;
+    answer.replaceChildren(el('p','正在整理…','quiet'));
+    try {
+     const data = await localLookup('memory-explain',{...request,allowModel:true});
+     if (ticket !== revision) return;
+     answer.replaceChildren();
+     if (!data.sections.length) answer.append(el('p',data.message,'quiet'));
+     for (const part of data.sections)
+      answer.append(el('p',part.text+' '+part.sourceIds.map(id=>'['+id+']').join(' '),'lookup-text'));
+     for (const source of data.sources)
+      answer.append(el('p','['+source.id+'] '+source.title,'quiet'), sourceCard(source));
+    } catch (error) {
+     answer.replaceChildren(el('p',error.message,'empty'));
+    } finally { explain.disabled = false; }
+   };
+  } catch (error) {
+   results.replaceChildren(el('p',error.message,'empty'));
+  } finally { search.disabled = false; }
+ };
+ return panel;
+}
+
 function showLookup() {
+ const source = el('select');
+ source.append(new Option('记忆库','memory'),new Option('已发布成果','delivery'));
+ const memoryPanel = showMemoryLookup(), deliveryPanel = el('section');
+ function changeSource() {
+  memoryPanel.hidden = source.value !== 'memory';
+  deliveryPanel.hidden = source.value !== 'delivery';
+ }
+ source.onchange = changeSource;
+ append(out,append(el('div',undefined,'activity lookup-form'),append(el('label','搜索来源'),source)),
+  memoryPanel,deliveryPanel);
+ changeSource();
  const form = el('form', undefined, 'activity lookup-form');
  const dates = el('div', undefined, 'lookup-dates');
  const start = el('input'), end = el('input');
  start.type = end.type = 'date';
  append(dates, append(el('label', '开始日期'), start), append(el('label', '结束日期'), end));
  const mode = el('select');
+ mode.setAttribute('aria-label', '方式');
  mode.append(new Option('关键词搜索', 'search'), new Option('自然语言问答', 'answer'));
  const input = el('textarea');
  input.rows = 3;
@@ -1937,7 +2166,7 @@ function showLookup() {
  mode.onchange = updateMode;
  append(form, append(el('label', '方式'), mode), dates,
   append(el('label', '搜索内容'), input), hint, submit);
- append(out, form, results);
+ append(deliveryPanel, form, results);
 
  function excerpt(row) {
   const card = el('article', undefined, 'activity lookup-result');

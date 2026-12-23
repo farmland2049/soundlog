@@ -1,0 +1,7 @@
+name: fod-local-lookup
+version: 1.0.0
+manifest_version: 1
+api_version: 1
+description: "Read local Garmin event reports and FarmersMemory keyword results in one tool call."
+provides_tools:
+  - fod_local_lookup

@@ -219,6 +219,15 @@ header { background:#f7f5ef; }
 .health-change { font-size:12px; font-weight:650; color:var(--health-ink); background:var(--health-bg); padding:4px 7px; border-radius:5px; }
 .health-reference { font-size:11px; color:#68736a; line-height:1.5; }
 .health-trend { margin-top:12px; }
+.local-lookup-panel { margin-bottom:16px; }
+.local-lookup-panel .lookup-form { padding:0; }
+.local-lookup-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.local-lookup-results { margin-top:16px; }
+.local-lookup-scroll { overflow:auto; max-width:100%; margin:12px 0; }
+.local-lookup-table { border-collapse:collapse; min-width:100%; font-size:13px; }
+.local-lookup-table caption { text-align:left; font-weight:650; margin:0 0 8px; }
+.local-lookup-table th,.local-lookup-table td { border-bottom:1px solid #e2e6df; padding:8px; text-align:left; white-space:nowrap; }
+.local-lookup-table thead { background:#eef6f0; }
 .health-bars { position:relative; display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px; height:86px; border-bottom:1px solid #d7ded6; }
 .health-bar-slot { position:relative; display:flex; align-items:flex-end; justify-content:center; min-width:0; }
 .health-bar { display:block; width:76%; max-width:24px; border-radius:4px 4px 0 0; background:var(--health-bar); }

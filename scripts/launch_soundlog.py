@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 # Loopback health checks must not pass through system HTTP proxies.
 local_urlopen = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
-WORKBENCH_VERSION = 14
+WORKBENCH_VERSION = 15
 
 
 def root_key(root):

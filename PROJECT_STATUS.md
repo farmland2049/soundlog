@@ -1,5 +1,12 @@
 # soundlog 项目状态
 
+## 2026-12-23 FOD 本地检索与问答设计
+
+- [设计稿](资料/FOD本地检索与问答设计.md)复盘旧成果问答、Basic Memory 笔记检索与 Hermes 两次问答。用佳明库只读验证查询和同期对照，复现三个标记日。首版拟让 FOD 健康页与 Hermes 共用同一只读查询入口，通用记忆检索后接。
+- 工作台 15 已实现。「健康记录 → 佳明记录查询」支持短问句、选日期和同期对照。「搜索与问答」默认打开「记忆库」，按日期、范围和关键词读取 FarmersMemory 笔记，命中可回查原文片段。点击「用模型整理说明」才使用配置的 Hermes 模型，证据最多六条。旧成果问答在「已发布成果」入口。
+- [只读 CLI](scripts/fod_local_lookup.py) 与 FOD 复用同一套查询实现。[Hermes 本机适配器](scripts/hermes/fod-local-lookup/)已注册，每次取数走一个工具。可用渠道限于本机终端和桌面会话。
+- 真实佳明、真实笔记和 Hermes 工具调度都已核验。用新版真实服务对 1280px 和 420px 浏览器做双尺寸测试，模型一步用模拟输出，真实私人资料未提交用于验收。223 项产品测试通过。真实模型自动选工具、综合回答和计费 token 未实测。
+
 ## 2026-12-21 FOD 每日归档与简报流水线统一（模式 A）
 
 - 新增 [fod_daily_flow.py](scripts/fod_daily_flow.py)，将 FarmersMemory 多端会话日结归档与 Soundlog 每日简报发布收口为单一定时流水线（默认每天 10:00、统一使用 Hermes CLI）：① 归档生成 `工作日结/YYYY-MM-DD.md` → ② 按需提炼昨日录音 → ③ 合流发布 FOD 当日简报与 `soundlog/daily/YYYY-MM-DD.md`。
