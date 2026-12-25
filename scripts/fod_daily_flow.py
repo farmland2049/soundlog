@@ -266,14 +266,12 @@ def _find_memory_runner(pipeline: Pipeline) -> Path | None:
         memory_root = fod_overview.location(pipeline, st.MEMORY)
     except fod_overview.ERRORS:
         memory_root = None
-    candidates = []
-    if memory_root is not None:
-        candidates.append(memory_root / '运行环境/统一归档中心/daily_runner.py')
-    if not getattr(pipeline, 'explicit_notes', None) and getattr(pipeline, 'code', pipeline.root) == ROOT:
-        candidates.append(pipeline.default_memory / '运行环境/统一归档中心/daily_runner.py')
-    for candidate in candidates:
-        if candidate.is_file() and not candidate.is_symlink():
-            return candidate
+    if memory_root is None:
+        return None
+    program = memory_root if pipeline.explicit_notes else pipeline.default_memory
+    candidate = program / '运行环境/统一归档中心/daily_runner.py'
+    if candidate.is_file() and candidate.resolve() == candidate:
+        return candidate
     return None
 
 
@@ -288,6 +286,8 @@ def run_ledger_step(
     """Run FarmersMemory daily ledger archive step, or create a quiet marker in isolated fixtures."""
     runner_script = _find_memory_runner(pipeline)
     if runner_script is None:
+        if pipeline.code == ROOT and not pipeline.explicit_notes:
+            raise ValueError('归档中心程序或数据目录不可用，请检查程序和储存位置')
         created = False
         if ensure_daily and pipeline.notes and pipeline.notes.is_dir():
             created = ensure_quiet_ledger(pipeline.notes, day)
@@ -343,7 +343,7 @@ def sync_legacy_memory_schedule(pipeline: Pipeline, *, disable_standalone: bool 
     runner_script = _find_memory_runner(pipeline)
     if runner_script is None:
         return
-    hub_dir = runner_script.parent
+    hub_dir = fod_overview.location(pipeline, st.MEMORY) / '运行环境/统一归档中心'
     cfg_path = hub_dir / 'config.json'
     if cfg_path.is_file() and not cfg_path.is_symlink():
         lock_path = hub_dir / '.daily-run.lock'
@@ -466,57 +466,74 @@ def run_flow(
     ensure_daily: bool = True,
     _from_worker: bool = False,
 ) -> dict:
-    import soundlog_daily_runner as daily_runner
+    import fod_daily_queue
+    from contextlib import nullcontext
 
+    pipeline.check_location()
     if step in ('all', 'publish') and pipeline.notes is None:
         raise ValueError('未找到正式 FarmersMemory 笔记目录')
-
     pipeline.home.mkdir(parents=True, exist_ok=True)
-    result = None
-    with (pipeline.home / 'daily-delivery.lock').open('a') as lock_handle:
-        try:
-            fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if trigger == 'scheduled':
-                import fod_daily_queue
-                queued = fod_daily_queue.enqueue(pipeline, [day], trigger='scheduled', step=step, start_worker=True)
-                return {
-                    'state': 'queued',
-                    'date': day,
-                    'trigger': trigger,
-                    'checkedAt': datetime.now(TIMEZONE).isoformat(),
-                    'engine': cli,
-                    'step': step,
-                    'pendingCount': queued['queue']['pendingCount'],
-                }
-            raise ValueError('每日发布已在运行')
+    # The worker already owns a persistent running item for this day and step.
+    reservation = nullcontext(True) if _from_worker else fod_daily_queue.reserve_request(pipeline, day, step)
+    with reservation as accepted:
+        if not accepted:
+            return {'state': 'duplicate', 'date': day, 'step': step, 'trigger': trigger}
+        with (pipeline.home / 'daily-delivery.lock').open('a') as lock_handle:
+            try:
+                flags = fcntl.LOCK_EX if _from_worker else fcntl.LOCK_EX | fcntl.LOCK_NB
+                fcntl.flock(lock_handle, flags)
+            except BlockingIOError:
+                if trigger != 'scheduled' or _from_worker:
+                    raise ValueError('每日发布已在运行')
+                result = None
+            else:
+                result = _run_locked(pipeline, day, work_log, trigger, cli, step, ensure_daily)
 
-        marker = pipeline.home / 'active-daily-analysis.json'
-        receipt = pipeline.home / 'daily-runs' / f'{day}.json'
-        log_path = pipeline.home / 'daily-runs' / f'{day}.log'
-        ledger_summary = None
-        completed = False
+    if result is None:
+        queued = fod_daily_queue.enqueue(pipeline, [day], trigger='scheduled', step=step, start_worker=True)
+        return {'state': 'queued', 'date': day, 'trigger': trigger,
+                'checkedAt': datetime.now(TIMEZONE).isoformat(), 'engine': cli,
+                'step': step, 'pendingCount': queued['queue']['pendingCount']}
+    if not _from_worker:
         try:
-            write_json(marker, {
-                'pid': os.getpid(), 'date': day, 'snapshot': False,
-                'phase': 'ledger' if step in ('all', 'ledger') else 'publish',
+            qv = fod_daily_queue.queue_view(pipeline)
+            if not qv['paused'] and qv['pendingCount'] > 0:
+                fod_daily_queue.spawn_worker(pipeline)
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return result
+
+
+def _run_locked(pipeline, day, work_log, trigger, cli, step, ensure_daily):
+    import soundlog_daily_runner as daily_runner
+
+    marker = pipeline.home / 'active-daily-analysis.json'
+    receipt = pipeline.home / 'daily-runs' / f'{day}.json'
+    log_path = pipeline.home / 'daily-runs' / f'{day}.log'
+    ledger_summary = None
+    completed = False
+    try:
+        write_json(marker, {
+            'pid': os.getpid(), 'date': day, 'snapshot': False,
+            'phase': 'ledger' if step in ('all', 'ledger') else 'publish',
+        })
+        has_snapshot = daily_runner._prepare_reading_snapshot(pipeline) if step in ('all', 'publish') else False
+        write_json(marker, {
+            'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot,
+            'phase': 'ledger' if step in ('all', 'ledger') else 'publish',
+        })
+        if step in ('all', 'ledger'):
+            write_json(receipt, {
+                'state': 'running', 'date': day, 'trigger': trigger,
+                'checkedAt': datetime.now(TIMEZONE).isoformat(),
+                'engine': cli, 'stage': 'ledger', 'unreadableSources': [],
             })
-            has_snapshot = daily_runner._prepare_reading_snapshot(pipeline) if step in ('all', 'publish') else False
-            write_json(marker, {
-                'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot,
-                'phase': 'ledger' if step in ('all', 'ledger') else 'publish',
-            })
-            if step in ('all', 'ledger'):
-                write_json(receipt, {
-                    'state': 'running', 'date': day, 'trigger': trigger,
-                    'checkedAt': datetime.now(TIMEZONE).isoformat(),
-                    'engine': cli, 'stage': 'ledger', 'unreadableSources': [],
-                })
-                _append_flow_event(log_path, 'prepare', '日结归档', '开始执行 FarmersMemory 多端会话日结归档', truncate=True)
-                try:
-                    ledger_summary = run_ledger_step(pipeline, day, trigger=trigger, cli=cli, ensure_daily=ensure_daily)
-                except BaseException as error:
-                    clipped = redact_text(error, 240) if isinstance(error, Exception) else '流程被中断'
+            _append_flow_event(log_path, 'prepare', '日结归档', '开始执行 FarmersMemory 多端会话日结归档', truncate=True)
+            try:
+                ledger_summary = run_ledger_step(pipeline, day, trigger=trigger, cli=cli, ensure_daily=ensure_daily)
+            except Exception as error:
+                clipped = redact_text(error, 240)
+                if step == 'ledger':
                     _append_flow_event(log_path, 'prepare', '日结归档失败', clipped, is_error=True)
                     write_json(receipt, {
                         'state': 'failed', 'date': day, 'trigger': trigger,
@@ -525,6 +542,25 @@ def run_flow(
                         'error': clipped,
                     })
                     raise
+                _append_flow_event(log_path, 'prepare', '日结归档失败（已跳过）', clipped, is_error=True)
+                ledger_summary = {
+                    'state': 'failed',
+                    'addedCount': 0,
+                    'placeholderWritten': False,
+                    'failedSources': [],
+                    'cli': cli,
+                    'error': clipped,
+                }
+            except BaseException:
+                _append_flow_event(log_path, 'prepare', '日结归档中断', '流程被中断', is_error=True)
+                write_json(receipt, {
+                    'state': 'failed', 'date': day, 'trigger': trigger,
+                    'checkedAt': datetime.now(TIMEZONE).isoformat(),
+                    'engine': cli, 'failedStep': 'ledger', 'unreadableSources': [],
+                    'error': '流程被中断',
+                })
+                raise
+            if ledger_summary.get('state') != 'failed':
                 added = ledger_summary.get('addedCount')
                 detail = (
                     '已写入空日巡检留痕' if ledger_summary.get('placeholderWritten')
@@ -534,50 +570,42 @@ def run_flow(
                 if failed_count:
                     detail += f'（{failed_count} 个来源采集未完成）'
                 _append_flow_event(log_path, 'prepare', '日结归档完成', detail, is_error=bool(failed_count))
-                if step == 'ledger':
-                    result = {
-                        'state': ledger_summary['state'],
-                        'date': day,
-                        'step': 'ledger',
-                        'trigger': trigger,
-                        'checkedAt': datetime.now(TIMEZONE).isoformat(),
-                        'engine': cli,
-                        'unreadableSources': [],
-                        'ledgerStep': ledger_summary,
-                    }
-                    write_json(receipt, result)
-                    completed = True
-                else:
-                    write_json(marker, {'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot, 'phase': 'publish'})
-            if not completed:
-                result = daily_runner.deliver(
-                    pipeline,
-                    day,
-                    work_log,
-                    trigger=trigger,
-                    cli=cli,
-                    ensure_daily=ensure_daily,
-                    ledger_step=ledger_summary,
-                    _lock_held=True,
-                    _append_log=(step == 'all'),
-                    _sync_audio=True,
-                )
+            if step == 'ledger':
+                result = {
+                    'state': ledger_summary['state'],
+                    'date': day,
+                    'step': 'ledger',
+                    'trigger': trigger,
+                    'checkedAt': datetime.now(TIMEZONE).isoformat(),
+                    'engine': cli,
+                    'unreadableSources': [],
+                    'ledgerStep': ledger_summary,
+                }
+                write_json(receipt, result)
                 completed = True
-        except BaseException:
-            if marker.exists():
-                write_json(marker, {'interrupted': True})
-            raise
-        finally:
-            if completed:
-                marker.unlink(missing_ok=True)
-    if not _from_worker:
-        try:
-            import fod_daily_queue
-            qv = fod_daily_queue.queue_view(pipeline)
-            if not qv['paused'] and qv['pendingCount'] > 0:
-                fod_daily_queue.spawn_worker(pipeline)
-        except Exception:
-            pass
+            else:
+                write_json(marker, {'pid': os.getpid(), 'date': day, 'snapshot': has_snapshot, 'phase': 'publish'})
+        if not completed:
+            result = daily_runner.deliver(
+                pipeline,
+                day,
+                work_log,
+                trigger=trigger,
+                cli=cli,
+                ensure_daily=ensure_daily,
+                ledger_step=ledger_summary,
+                _lock_held=True,
+                _append_log=(step == 'all'),
+                _sync_audio=True,
+            )
+            completed = True
+    except BaseException:
+        if marker.exists():
+            write_json(marker, {'interrupted': True})
+        raise
+    finally:
+        if completed:
+            marker.unlink(missing_ok=True)
     return result
 
 

@@ -4,7 +4,14 @@
 
 ## 次日上午定时分析
 
-macOS LaunchAgent 每天按 Soundlog App「设置 → 每日成果发布」中的本机时间运行 `scripts/soundlog_daily_runner.py`，默认 10:00。选中的 CLI 按北京时间处理前一个自然日的已有归档，默认使用 Hermes。先用 `soundlog_daily_record.py --date YYYY-MM-DD --work-log <工作日志目录>` 只读核对当天来源，确认有实质内容后再创建分析请求。可以续做同日未完成任务。其他日期占用管线时保留当前任务并报告阻塞。当天只有自动执行回执或没有实质资料时结束本轮。
+**WorkBuddy 桌面 App 独立定时任务**按以下顺序协调发布。仅适用于 App 直接分步执行的任务。经 FOD 发布入口启动的 CLI 已由父进程持锁，跳过这三步。
+
+1. 确定前一日并完成工作日结核对后，在 Soundlog 目录运行 `python3 scripts/fod_app_publish.py begin --date YYYY-MM-DD`，日期替换为目标日。命令成功后保留返回的 ticket 和 expires。遇到同日排队、已有任务、命令失败或过期，立即停止本轮发布并报告原因。
+2. 在有效期内执行同日核对、分析和成果发布。其他日期占用、输入缺失、运行异常或用户要求停止时也要执行结束步骤。
+3. 结束时运行 `python3 scripts/fod_app_publish.py finish --date YYYY-MM-DD --ticket 本次编号 --outcome published`。只有正文和成果页回读成功才可报告已发布。无资料时用 empty，失败或中止用 failed。核验失败时先核实原因并用 failed 释放。进程意外中断且无法结束时，协调锁最迟在 115 分钟后自动释放。编号仅在本机使用。
+
+
+macOS LaunchAgent 每天按 Soundlog App「设置 → 每日发布」中的本机时间运行 `scripts/soundlog_daily_runner.py`，默认 10:00。选中的 CLI 按北京时间处理前一个自然日的已有归档，默认使用 Hermes。先用 `soundlog_daily_record.py --date YYYY-MM-DD --work-log <工作日志目录>` 只读核对当天来源，确认有实质内容后再创建分析请求。可以续做同日未完成任务。其他日期占用管线时保留当前任务并报告阻塞。当天只有自动执行回执或没有实质资料时结束本轮。
 
 使用 `prepare-analysis`、同日核对和历史情境核对完成提炼与筛选，然后作日交付、派生更新及成果页发布。优先呈现依据明确的经历、讨论、结论和行动。已有同一批输入的成果可直接复用，补齐缺的发布或归档步骤后，再核对成果页和 Basic Memory 正文。迟到的资料可通过指定日期重新核对。导入和转写录音继续使用原入口。
 

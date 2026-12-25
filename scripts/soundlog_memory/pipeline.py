@@ -35,23 +35,29 @@ class Pipeline:
         self.scenes = self.root / '产出/大模型分析素材/每日场景-v2'
         self.delivery = self.root / '产出/自动交付'
         self.explicit_notes = notes or os.environ.get('SOUNDLOG_BASIC_MEMORY_NOTES')
-        self.default_memory = self.code.parents[1]/basic_memory_daily.NOTES_PATH.parent if len(self.code.parents)>1 else self.code
+        from .fod_projects import programs
+        self.programs = programs(self.code)
+        self.default_memory = self.programs['farmersmemory']
         self.notes = basic_memory_daily.notes_root(self.code, notes)
         self.audio_archive = self.root / '产出/每日录音归档'
         if not read_only:
             self.home.mkdir(parents=True, exist_ok=True)
 
-    def check_location(self):
+    def check_location(self, *, require_memory=True):
         from fod_storage import sound_root, MEMORY, selected
         if sound_root(self.code) != self.root:
             raise ValueError('数据位置已切换，请重启工作台')
-        if self.notes and self.code == Path(__file__).resolve().parents[2] and not self.explicit_notes:
+        if not require_memory or self.notes is None:
+            return
+        if not self.notes.is_dir():
+            raise ValueError('记忆目录已断开，请检查储存位置')
+        if self.code == Path(__file__).resolve().parents[2] and not self.explicit_notes:
             if selected(MEMORY, self.default_memory) != self.notes.parent:
                 raise ValueError('记忆目录已变化，请重启工作台')
 
     @contextmanager
-    def lock(self):
-        self.check_location()
+    def lock(self, *, require_memory=True):
+        self.check_location(require_memory=require_memory)
         with (self.home / 'pipeline.lock').open('a') as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -81,9 +87,19 @@ class Pipeline:
         archive = audio_archive.publish(self.root / '产出/运行历史', self.root / '录音/已归档',
                                         self.audio_archive)
         archive['recordedWindowHashes'] = before['recordedCount']
-        if self.notes is not None:
-            archive['basicMemoryUpdatedDates'] = basic_memory_daily.sync_sources(
-                self.notes, self.audio_archive, archive['days'])
+        if self.notes is None:
+            from fod_storage import settings, MEMORY
+            if settings(MEMORY).exists():
+                archive['memoryUnavailable'] = True
+        else:
+            try:
+                self.check_location()
+            except (OSError, ValueError, KeyError):
+                self.check_location(require_memory=False)
+                archive['memoryUnavailable'] = True
+            else:
+                archive['basicMemoryUpdatedDates'] = basic_memory_daily.sync_sources(
+                    self.notes, self.audio_archive, archive['days'])
         archive['prunedSoundWindows'] = cleanup.prune_sound_event_windows(self.root / '产出/运行历史')
         archive['prunedSnapshots'] = cleanup.prune_unreferenced_snapshots(
             self.scenes, [self.delivery, self.home]
@@ -133,7 +149,7 @@ class Pipeline:
 
     def start(self):
         """Process audio and verify its date index independently of semantic jobs."""
-        with self.lock():
+        with self.lock(require_memory=False):
             files = self.inventory()
             if any(p.is_symlink() or not re.fullmatch(r'\d{14}', p.stem) for p in files):
                 raise ValueError('待处理文件含符号链接或非14位时间戳名称，请检查')
@@ -165,6 +181,9 @@ class Pipeline:
                       'basicMemoryUpdatedDates': archive.get('basicMemoryUpdatedDates', []),
                       'basicMemorySources': str(self.notes / 'soundlog/sources') if self.notes else None,
                       'archiveIndex': str(self.audio_archive / 'latest.json') if archive['days'] else None}
+            if archive.get('memoryUnavailable'):
+                result['memoryUnavailable'] = True
+                result['basicMemorySources'] = None
             write_json(state_path, result)
             return result
 

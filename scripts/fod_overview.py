@@ -2,6 +2,7 @@
 from datetime import date, datetime
 import fcntl
 import json
+import re
 from pathlib import Path
 import stat
 from zoneinfo import ZoneInfo
@@ -30,7 +31,7 @@ def location(pipeline, module):
                 raise ValueError('请重启')
         local(root, '运行环境/配置/config.json')
     else:
-        root = st.selected(module, pipeline.code.parent/'farmland/knowledge')
+        root = st.selected(module, pipeline.programs['farmland']/'knowledge')
         local(root, 'config/registry.json')
     return st.validate(module, root)
 
@@ -124,6 +125,104 @@ def classify(kind, data, path):
     return {'处理中': 'unconfirmed', '已完成': 'success', '失败': 'failed'}.get(state, 'unknown')
 
 
+def garmin_task(pipeline):
+    row = {'kind': 'garmin', 'state': 'offline', 'trigger': 'scheduled'}
+    try:
+        root = location(pipeline, st.MEMORY)
+        directory = local(root, '个人健康管理/佳明同步/data')
+        path = local(directory, 'schedule.log')
+        if busy(local(directory, 'schedule.lock')):
+            return dict(row, state='running')
+        if not path.is_file():
+            return dict(row, state='none')
+        with path.open('rb') as handle:
+            handle.seek(max(0, path.stat().st_size - 8192))
+            lines = handle.read(8192).decode('utf-8', errors='replace').splitlines()
+        row['state'] = 'invalid'
+        if not lines:
+            return row
+        stamp = datetime.strptime(lines[-1][:23], '%Y-%m-%d %H:%M:%S,%f')
+        row['time'] = stamp.isoformat(timespec='seconds')
+        message = lines[-1][24:]
+        if message.startswith('任务未完成'):
+            return dict(row, state='failed', reason='同步脚本异常')
+        if not re.match(r'^\d{4}-\d{2}-\d{2} ', message):
+            return row
+        row['date'] = date.fromisoformat(message[:10]).isoformat()
+        records = [message]
+        if len(lines) > 1 and lines[-2][24:].startswith(row['date'] + ' 当晚睡眠同步'):
+            records.append(lines[-2][24:])
+        if any('缺少本机登录凭证' in item for item in records):
+            return dict(row, state='failed', reason='佳明登录凭证缺失')
+        if any('请求超时' in item for item in records):
+            return dict(row, state='failed', reason='佳明请求超时')
+        if any('部分成功' in item for item in records):
+            return dict(row, state='partial', reason='部分数据尚未就绪')
+        if any('失败' in item or '异常退出' in item for item in records):
+            return dict(row, state='failed', reason='佳明同步失败')
+        if '当晚睡眠同步' in message or '已有定时同步进程' in message:
+            return dict(row, state='unconfirmed')
+        if '已同步成功，跳过' in message or '同步成功，退出码 0' in message:
+            row['state'] = 'success'
+        return row
+    except ERRORS:
+        return row
+
+
+def task_details(row, data):
+    trigger = data.get('trigger')
+    if trigger in ('manual', 'scheduled', 'retry'):
+        row['trigger'] = trigger
+    if row['kind'] == 'audio' and data.get('memoryUnavailable'):
+        row.update(state='partial', reason='录音已归档，记忆库离线，待同步')
+    if row['kind'] == 'audio' and row['state'] == 'running':
+        row['stage'] = '按日归档' if data.get('state') == 'archiving_audio' else '音频处理'
+    if row['kind'] == 'daily':
+        if data.get('stage') == 'ledger':
+            row['stage'] = '日结归档'
+        elif row['state'] == 'running':
+            row['stage'] = '简报生成'
+    if 'reason' in row or row['state'] not in ('failed', 'partial', 'interrupted'):
+        return
+    if row['state'] == 'interrupted':
+        row['reason'] = '运行记录仍在，处理进程已结束'
+    elif data.get('failedStep') == 'ledger':
+        row['reason'] = '日结归档失败'
+    elif data.get('failed_sources'):
+        row['reason'] = '部分来源采集失败'
+    else:
+        error = str(data.get('error', '')).lower()
+        for words, reason in [(('authentication required', '登录'), '需要重新登录'),
+                              (('timeout', '超时'), '执行超时'),
+                              (('permission', '权限'), '读取或写入权限不足')]:
+            if any(word in error for word in words):
+                row['reason'] = reason
+                break
+
+
+def workbuddy_task(pipeline):
+    row = {'kind': 'workbuddy', 'trigger': 'scheduled', 'state': 'invalid'}
+    try:
+        path = local(pipeline.home, 'workbuddy-app.json')
+        if not path.exists():
+            return None
+        data = st.read(path)
+        row['date'] = date.fromisoformat(data['date']).isoformat()
+        row['time'] = datetime.fromisoformat(data['checkedAt']).isoformat(timespec='seconds')
+        row['state'] = {'published': 'success', 'failed': 'failed', 'interrupted': 'interrupted',
+                        'empty': 'empty', 'running': 'interrupted'}.get(data['state'], 'unknown')
+        if data['state'] == 'running' and busy(local(pipeline.home, 'daily-delivery.lock')):
+            marker = st.read(local(pipeline.home, 'active-daily-analysis.json'))
+            if marker.get('phase') == 'app' and marker['pid'] == data['pid']:
+                row['state'] = 'running'
+                row['stage'] = '应用内处理'
+        if row['state'] == 'failed':
+            row['reason'] = '请查看 WorkBuddy 任务记录'
+    except ERRORS:
+        pass
+    return row
+
+
 def tasks(pipeline):
     result = []
     for module, kind in ((st.SOUND, 'audio'), (st.SOUND, 'daily'), (st.MEMORY, 'memory'), (st.FARM, 'farm')):
@@ -139,6 +238,8 @@ def tasks(pipeline):
             if path.resolve() != path or not path.is_file() or path.stat().st_size > 8*1024*1024:
                 continue
             data = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                continue
             if kind in ('daily', 'memory'):
                 day = date.fromisoformat(data['date' if kind == 'daily' else 'target_date']).isoformat()
                 if kind == 'daily' and day != path.stem:
@@ -150,7 +251,8 @@ def tasks(pipeline):
             if 'time' not in row:
                 row['modified'] = datetime.fromtimestamp(path.stat().st_mtime, ZONE).isoformat(timespec='seconds')
             row['state'] = classify(kind, data, path)
-            if kind == 'daily' and data.get('failedStep'):
+            task_details(row, data)
+            if kind == 'daily' and data.get('failedStep') in ('ledger', 'publish'):
                 row['failedStep'] = data['failedStep']
             if kind=='daily' and row['state']=='failed' and row['date']<datetime.now(ZONE).date().isoformat():
                 key = retry_key(path)
@@ -158,7 +260,10 @@ def tasks(pipeline):
                     row['retry'] = key
         except ERRORS:
             continue
-    return {'tasks': result,'imports':import_status(pipeline)}
+    app = workbuddy_task(pipeline)
+    if app:
+        result.append(app)
+    return {'tasks': result, 'garmin': garmin_task(pipeline), 'imports': import_status(pipeline)}
 
 
 def import_status(pipeline):

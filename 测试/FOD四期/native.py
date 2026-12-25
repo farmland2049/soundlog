@@ -13,7 +13,12 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from rehearse import st, isolated, ROOT, FARM, FM, HERE, write_json
+from rehearse import st, isolated, ROOT, HERE, write_json
+from soundlog_memory.fod_projects import programs
+
+PROJECTS = programs(ROOT)
+FARM = PROJECTS['farmland']
+FM = PROJECTS['farmersmemory'] / '运行环境/统一归档中心'
 
 # Test-only instrumentation checks the rendered document and exits without UI automation.
 POLL = """

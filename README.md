@@ -224,7 +224,7 @@ python3 scripts/soundlog_library.py solve --question <返回的问题编号>
 
 ### 每日经历分析与归档
 
-在 Farm One Day 的「设置 → Soundlog」中找到每日成果发布，可开关定时、调整本机发布时间、选择发布 CLI、手动发布昨天成果或查看最近回执。发布 CLI 支持本机 Hermes、Codex CLI 和 Claude Code，默认 Hermes，定时和手动发布共用已保存的选择。macOS 登录会话的 LaunchAgent `local.soundlog.daily-delivery` 默认每天 10:00 启动，按北京时间计算前一自然日，并发布到 Soundlog 成果页和 FarmersMemory。录音笔接入仍触发独立的音频处理入口。参见[次日上午定时分析](scripts/pipeline-agent.md#次日上午定时分析)。
+在 Farm One Day 的「设置 → Soundlog」中找到每日发布，可开关定时、调整本机发布时间、选择发布 CLI、手动发布昨天成果或查看最近回执。发布 CLI 支持本机 Hermes、Codex CLI 和 Claude Code，默认 Hermes，定时和手动发布共用已保存的选择。macOS 登录会话的 LaunchAgent `local.soundlog.daily-delivery` 默认每天 10:00 启动，按北京时间计算前一自然日，并发布到 Soundlog 成果页和 FarmersMemory。录音笔接入仍触发独立的音频处理入口。参见[次日上午定时分析](scripts/pipeline-agent.md#次日上午定时分析)。
 
 - 定时入口为 `python3 scripts/soundlog_daily_runner.py`。加 `--check` 预检，加 `--date YYYY-MM-DD` 补跑指定日期，`--cli` 可指定本次使用的 CLI。`--install` 安装或更新当前 macOS 用户的后台任务。运行回执位于 `记忆库/运行/自动管线/daily-runs/`。
 - 「扫描本机 CLI」查找可执行入口，用定时任务的 PATH 做启动自检，并检查 Codex 和 Claude Code 的登录状态。扫描详情显示实际入口路径、启动失败原因及发布接入状态。「验证后台命令」使用合成任务测试 Antigravity 的无界面 shell 权限，仅保存结果和时间，CLI 二进制变化后需要重新验证。扫描保留当前发布配置。

@@ -293,7 +293,7 @@ window.fod = (() => {
   }
 
   const moduleNames={soundlog:'Soundlog',farmersmemory:'FarmersMemory',farmland:'Farmland'};
-  const taskNames={audio:'Soundlog · 录音归档',daily:'Soundlog · 简报发布',memory:'FarmersMemory · 日结归档',farm:'Farmland · 资料处理'};
+  const taskNames={workbuddy:'WorkBuddy App · 简报发布',garmin:'佳明 · 每日同步',audio:'Soundlog · 录音归档',daily:'Soundlog · 简报发布',memory:'FarmersMemory · 日结归档',farm:'Farmland · 资料处理'};
   const taskStates={offline:'模块不可用',none:'暂无回执',invalid:'回执异常',unknown:'未知状态',running:'运行中',
     interrupted:'可能已中断',success:'成功',pending:'尚有待处理文件',failed:'失败',reused:'沿用已有结果',
     reused_partial:'来源不可读，沿用已有结果',empty:'无可处理资料',partial:'部分失败',unverified:'未核实写入',
@@ -353,8 +353,13 @@ window.fod = (() => {
         ' · '+imported.date+'　新增 '+imported.copied+'，重复 '+imported.duplicates+'，跳过 '+imported.skipped:'');
       byId('fod-engine').textContent=(data.engineAvailable===false?'发布程序不可用':data.engineAvailable?
         '发布程序存在，模型连接未核实':'发布程序状态未知')+'。本地检索无需模型。';
-      for(const row of data.tasks){
+      const rows=data.garmin ? [...data.tasks,data.garmin] : data.tasks;
+      for(const row of rows){
         const details=[];
+        const trigger={manual:'手动',scheduled:'定时',retry:'重试'}[row.trigger];
+        if(trigger)details.push(trigger+'触发');
+        if(row.stage)details.push(row.stage);
+        if(row.reason)details.push(row.reason);
         if(row.date)details.push('资料日期 '+row.date);
         if(row.time)details.push('任务时间 '+shortTime(row.time));
         if(row.modified)details.push('回执修改 '+shortTime(row.modified));
@@ -624,7 +629,7 @@ window.fod = (() => {
     if (!settingsDialog.open) settingsDialog.showModal();
     if (focusTab) byId('fod-tab-'+tab).focus();
     if (tab==='overview') refreshOverview(false);
-    if (tab==='soundlog') window.dispatchEvent(new Event('fod:soundlog-settings'));
+    if (tab==='daily' || tab==='soundlog') window.dispatchEvent(new Event('fod:soundlog-settings'));
     if (tab==='memory') void loadMemorySettings();
   }
 
@@ -919,7 +924,7 @@ window.fod = (() => {
     };
   }
   if (memGotoDaily) {
-    memGotoDaily.onclick = () => settings('soundlog', true);
+    memGotoDaily.onclick = () => settings('daily', true);
   }
   if (memAddForm) {
     memAddForm.onsubmit = async event => {

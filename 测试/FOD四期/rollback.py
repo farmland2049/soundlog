@@ -7,7 +7,13 @@ from contextlib import closing
 import sys
 import tempfile
 
-from rehearse import HERE, TOOLS, isolated, st, write_json
+from rehearse import HERE, ROOT, isolated, st, write_json
+from soundlog_memory.fod_projects import programs
+
+PROJECTS = programs(ROOT)
+TOOLS = {st.SOUND: ROOT / 'scripts/fod_storage.py',
+         st.FARM: PROJECTS['farmland'] / 'program/fod_storage.py',
+         st.MEMORY: PROJECTS['farmersmemory'] / '运行环境/统一归档中心/fod_storage.py'}
 
 
 def database_file(name):

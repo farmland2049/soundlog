@@ -1,11 +1,11 @@
 {
-  "binarySHA256": "4831dd12084d783ca8964441553d9f748c4476597c37e70b911349c09bff2614",
-  "completedAt": "2026-12-18T22:34:44.676491+00:00",
+  "binarySHA256": "1187a7fd92dfcdd3c589db461515bc1d65af5d5412b92c89ba43cf8ea045d257",
+  "completedAt": "2026-12-25T08:04:03.419682+00:00",
   "engines": "mock",
   "gzipResume": true,
   "originalHashMatched": true,
   "pairedResume": true,
-  "productionPath": false,
+  "productionPath": true,
   "repeatedRestore": true,
   "samplesIdentical": true,
   "symlinkRejected": true

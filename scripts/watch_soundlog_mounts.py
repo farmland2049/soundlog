@@ -40,7 +40,21 @@ def monitor(root):
         # Requests from a previous monitor session are superseded by fresh mount detection.
         for request in (runtime/'mount-wakes').glob('*.json'):
             request.unlink(missing_ok=True)
-        observe(sound_root(root), wake, Event())
+        stop = Event()
+        import threading
+        def cold_sync_watcher():
+            import fod_cold
+            from soundlog_memory.pipeline import AUDIO
+            data_root = sound_root(root)
+            while not stop.wait(30):
+                try:
+                    archive = data_root / '录音/已归档'
+                    if archive.is_dir() and any(p.is_file() and p.suffix.lower() in AUDIO for p in archive.iterdir()):
+                        fod_cold.auto_sync(data_root)
+                except Exception:
+                    pass
+        threading.Thread(target=cold_sync_watcher, daemon=True).start()
+        observe(sound_root(root), wake, stop)
 
 
 def install(root):

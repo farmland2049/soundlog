@@ -238,8 +238,9 @@
 <dialog id="settings-dialog" aria-labelledby="settings-heading">
 <div class="settings-title"><h2 id="settings-heading">设置</h2><button type="button" id="close-settings" aria-label="关闭设置">×</button></div>
 <div class="fod-setting-tabs" role="tablist" aria-label="设置分类">
- <button type="button" role="tab" id="fod-tab-soundlog" aria-controls="fod-setting-soundlog" data-setting="soundlog" aria-selected="true">Soundlog</button>
- <button type="button" role="tab" id="fod-tab-memory" aria-controls="fod-setting-memory" data-setting="memory" aria-selected="false" tabindex="-1">FarmersMemory</button>
+ <button type="button" role="tab" id="fod-tab-daily" aria-controls="fod-setting-daily" data-setting="daily" aria-selected="true">每日发布</button>
+ <button type="button" role="tab" id="fod-tab-soundlog" aria-controls="fod-setting-soundlog" data-setting="soundlog" aria-selected="false" tabindex="-1">Soundlog 音频</button>
+ <button type="button" role="tab" id="fod-tab-memory" aria-controls="fod-setting-memory" data-setting="memory" aria-selected="false" tabindex="-1">日结处理</button>
  <button type="button" role="tab" id="fod-tab-farmland" aria-controls="fod-setting-farmland" data-setting="farmland" aria-selected="false" tabindex="-1">Farmland</button>
  <button type="button" role="tab" id="fod-tab-worklog" aria-controls="fod-setting-worklog" data-setting="worklog" aria-selected="false" tabindex="-1">工作日志</button>
  <button type="button" role="tab" id="fod-tab-overview" aria-controls="fod-setting-overview" data-setting="overview" aria-selected="false" tabindex="-1">储存与任务</button>
@@ -292,13 +293,10 @@
   <div id="fod-matches" role="status"></div>
  </form>
 </section>
-<section id="fod-setting-soundlog" role="tabpanel" aria-labelledby="fod-tab-soundlog">
-<div class="settings-section fod-soundlog-tools"><h3>录音处理</h3><div class="fod-inline-actions"><button id="start-run" class="start-run">开始处理录音</button><button type="button" id="open-inspect-page" class="fod-secondary">打开录音核查与校准</button></div>
- <div class="fod-recording-status"><span id="run-status" role="status"></span><div id="pipeline-progress" class="pipeline-progress" data-state="idle"><div class="progress-caption"><span id="pipeline-stage">等待开始</span><span id="pipeline-stage-count">0/3</span></div><div id="pipeline-progress-track" class="progress-track" role="progressbar" aria-label="整条处理管线进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><div id="pipeline-progress-fill" class="progress-fill"></div><div class="progress-ticks" aria-hidden="true"><span></span><span></span><span></span></div></div></div></div>
-</div>
+<section id="fod-setting-daily" role="tabpanel" aria-labelledby="fod-tab-daily">
 <form id="daily-publishing-form" class="settings-section">
- <h3>每日成果发布</h3>
- <p class="quiet">定时串联「多端会话日结归档 → 录音提炼 → FOD 每日简报发布」（默认 Hermes CLI）；无录音或无新增会话日也会自动留痕并生成简报。</p>
+ <h3>每日发布</h3>
+ <p class="quiet">定时串联「多端会话日结归档 → 录音提炼 → FOD 每日简报发布」（默认 Hermes CLI）；任一来源采集异常不会阻断其余内容的每日发布，无新增内容日也会自动留痕并生成简报。</p>
  <div class="publishing-controls">
   <label class="memo-option"><input id="daily-enabled" type="checkbox" disabled> 启用定时发布</label>
   <label class="publishing-clock">每天 <input id="daily-time" type="time" step="60" required disabled> 本机时间</label>
@@ -365,14 +363,19 @@
   </details>
  </div>
 </form>
+</section>
+<section id="fod-setting-soundlog" role="tabpanel" aria-labelledby="fod-tab-soundlog" hidden>
+<div class="settings-section fod-soundlog-tools"><h3>录音处理</h3><div class="fod-inline-actions"><button id="start-run" class="start-run">开始处理录音</button><button type="button" id="open-inspect-page" class="fod-secondary">打开录音核查与校准</button></div>
+ <div class="fod-recording-status"><span id="run-status" role="status"></span><div id="pipeline-progress" class="pipeline-progress" data-state="idle"><div class="progress-caption"><span id="pipeline-stage">等待开始</span><span id="pipeline-stage-count">0/3</span></div><div id="pipeline-progress-track" class="progress-track" role="progressbar" aria-label="整条处理管线进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="等待开始"><div id="pipeline-progress-fill" class="progress-fill"></div><div class="progress-ticks" aria-hidden="true"><span></span><span></span><span></span></div></div></div></div>
+</div>
 <form id="sources-form" class="settings-section"><h3>录音来源</h3><label class="memo-option"><input id="source-memos" type="checkbox"> 导入当天的语音备忘录</label><p class="quiet">只读取本机已下载、已结束的录音；不可访问时自动跳过。</p><label for="source-directories">外部录音目录</label><textarea id="source-directories" rows="5" placeholder="每行一个完整目录，例如 /Volumes/录音笔/RECORD"></textarea><p class="quiet">支持多个目录及子目录。未连接时跳过；按录制时间命名，重复文件不再导入。</p><label class="memo-option"><input id="source-auto-mount" type="checkbox"> 外部存储接入时自动处理</label><p class="quiet">匹配设置中的 /Volumes/ 路径后，自动打开 Soundlog 并启动处理。</p><p id="settings-status" role="status"></p><div class="settings-buttons"><button type="submit" class="start-run">保存录音来源</button></div></form></section>
 <section id="fod-setting-memory" role="tabpanel" aria-labelledby="fod-tab-memory" hidden>
  <div class="settings-section">
   <h3>多端会话来源</h3>
-  <p class="quiet">管理 FarmersMemory 日结归档读取的本机客户端与日志目录；定时时间与执行 CLI 统一在「每日成果发布」设置。</p>
+  <p class="quiet">管理 FarmersMemory 日结归档读取的本机客户端与日志目录；定时时间与执行 CLI 统一在「每日发布」设置。</p>
   <div class="fod-memory-toolbar">
    <button type="button" id="fod-memory-scan" class="history-open">重新扫描本机来源</button>
-   <button type="button" id="fod-memory-goto-daily" class="history-open">前往每日成果发布</button>
+   <button type="button" id="fod-memory-goto-daily" class="history-open">前往每日发布</button>
   </div>
   <p id="fod-memory-sources-status" class="quiet" role="status"></p>
   <div id="fod-memory-sources-list" class="fod-memory-list"></div>

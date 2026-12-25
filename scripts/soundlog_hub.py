@@ -593,10 +593,10 @@ def handler(root,token):
     except fod_overview.ERRORS:
      self.reply(400,{'error':'请仅输入工作关键词。'});return
     self.reply(200,result);return
-   try:pipeline.check_location()
+   path=urlsplit(self.path).path
+   try:pipeline.check_location(require_memory=path not in (prefix+'/api/run',prefix+'/api/audio-sources'))
    except (OSError,ValueError,KeyError):
     self.reply(409,{'error':'数据目录失联或已切换，请检查位置并重启工作台。'});return
-   path=urlsplit(self.path).path
    nonlocal manual_daily, manual_daily_date
    if path.startswith(prefix+'/api/fod/'):
     try:
@@ -641,7 +641,7 @@ def handler(root,token):
        self.reply(202,{'accepted':True,'step':'ledger','date':day,'added':queued['added'],'skipped':queued['skipped'],'daily':daily_status()});return
      elif path==prefix+'/api/fod/open':
       apps={
-       'farmland':pipeline.code.parent/'farmland/releases/Farmland.app',
+       'farmland':pipeline.programs['farmland']/'releases/Farmland.app',
       }
       app=apps.get(body['app'])
       if app is None or not app.is_dir():raise ValueError('未找到已安装的管理应用。')
@@ -857,7 +857,33 @@ def handler(root,token):
     run_lock.release()
  Handler.stop_after_idle=staticmethod(stop_after_idle)
  Handler.stop=staticmethod(stop.set)
+ Handler._stop=stop
+ Handler._run_lock=run_lock
  return Handler
+
+
+def auto_cold_sync_loop(root, stop_event, run_lock):
+ import fod_cold
+ from soundlog_memory.pipeline import AUDIO
+ last_attempt = 0.0
+ while not stop_event.wait(20):
+  archive = root / '录音/已归档'
+  try:
+   if not archive.is_dir() or not any(p.is_file() and p.suffix.lower() in AUDIO for p in archive.iterdir()):
+    continue
+   if time.monotonic() - last_attempt < 60:
+    continue
+   if not run_lock.acquire(blocking=False):
+    continue
+   try:
+    last_attempt = time.monotonic()
+    result = fod_cold.auto_sync(root)
+    if result.get('status') == 'synced' and (result.get('copied') or result.get('pruned')):
+     print(f"冷存自动迁移完成：复制 {result['copied']}，清理本机 {result['pruned']}，释放 {result['releasedBytes']} 字节", flush=True)
+   finally:
+    run_lock.release()
+  except Exception:
+   pass
 
 
 def main():
@@ -875,6 +901,7 @@ def main():
  url=f'http://127.0.0.1:{server.server_port}/{token}/'
  (runtime/'hub.json').write_text(json.dumps({'url':url,'pid':__import__('os').getpid()}));print(url,flush=True)
  threading.Thread(target=request_handler.stop_after_idle,args=(server,),daemon=True).start()
+ threading.Thread(target=auto_cold_sync_loop,args=(sound_root(a.root),request_handler._stop,request_handler._run_lock),daemon=True).start()
  try:server.serve_forever()
  except KeyboardInterrupt:pass
  finally:

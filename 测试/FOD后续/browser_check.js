@@ -69,7 +69,10 @@ async function test(browser){
     await page.click('#fod-scan');
     await page.waitForFunction(()=>document.querySelector('#fod-storage').innerText.includes('MiB'));
     check('三个模块均完成容量统计',(await page.innerText('#fod-storage')).split('MiB').length===4);
-    check('四类任务分别显示',await page.locator('#fod-tasks .fod-info-row').count()===4);
+    await page.waitForFunction(()=>document.querySelector('#fod-tasks').innerText.includes('WorkBuddy App'));
+    const taskText=await page.innerText('#fod-tasks');
+    check('六类任务含佳明和桌面发布回执',await page.locator('#fod-tasks .fod-info-row').count()===6 &&
+      ['佳明 · 每日同步','WorkBuddy App · 简报发布','请查看 WorkBuddy 任务记录','定时触发'].every(x=>taskText.includes(x)));
   }
   await page.click('#fod-tab-search');
   if(mode==='normal'){

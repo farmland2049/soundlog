@@ -46,7 +46,7 @@ def main():
         if a.command in ('start', 'tick'): result = pipeline.start()
         elif a.command == 'status': result = {'audio': pipeline.audio_state(), 'legacySemantic': pipeline.state()}
         elif a.command == 'archive':
-            with pipeline.lock():
+            with pipeline.lock(require_memory=False):
                 result = pipeline.archive_audio()
         elif a.command == 'prepare-analysis':
             from soundlog_daily_record import prepare

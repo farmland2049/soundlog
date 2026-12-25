@@ -1,0 +1,259 @@
+{
+  "categories": {
+    "soundlog": {
+      "roots": 4,
+      "files": 32944,
+      "bytes": 20893657136,
+      "allocation": 20978167808,
+      "databases": 6,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    },
+    "farmersmemory": {
+      "roots": 10,
+      "files": 831,
+      "bytes": 864351767,
+      "allocation": 866611200,
+      "databases": 2,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    },
+    "farmland": {
+      "roots": 12,
+      "files": 5557,
+      "bytes": 146687222,
+      "allocation": 164986880,
+      "databases": 2,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    },
+    "originals": {
+      "roots": 8,
+      "files": 5962,
+      "bytes": 10051172439,
+      "allocation": 10069311488,
+      "databases": 0,
+      "links": 152,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 10,
+      "resolvedFiles": 142,
+      "linkedBytes": 718742301,
+      "brokenByRoot": {
+        "7": 5,
+        "8": 5
+      },
+      "needsReview": true
+    },
+    "cloudLog": {
+      "roots": 1,
+      "files": 20,
+      "bytes": 177878,
+      "allocation": 225280,
+      "databases": 0,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    },
+    "archiveCode": {
+      "roots": 19,
+      "files": 19,
+      "bytes": 269368,
+      "allocation": 303104,
+      "databases": 0,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    },
+    "models": {
+      "roots": 3,
+      "files": 93,
+      "bytes": 141975625,
+      "allocation": 142520320,
+      "databases": 1,
+      "links": 8,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 8,
+      "linkedBytes": 190005407,
+      "brokenByRoot": {},
+      "needsReview": true
+    },
+    "settings": {
+      "roots": 4,
+      "files": 29,
+      "bytes": 104129275,
+      "allocation": 104218624,
+      "databases": 1,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    },
+    "launchAgents": {
+      "roots": 2,
+      "files": 2,
+      "bytes": 2573,
+      "allocation": 8192,
+      "databases": 0,
+      "links": 0,
+      "unavailable": 0,
+      "cloudOnly": 0,
+      "brokenLinks": 0,
+      "resolvedFiles": 0,
+      "linkedBytes": 0,
+      "brokenByRoot": {},
+      "needsReview": false
+    }
+  },
+  "estimateWithReserve": 34897500754,
+  "freeLocal": 89683779584,
+  "coverage": {
+    "rows": [
+      {
+        "category": "soundlog",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "farmersmemory",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "farmland",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "originals",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "cloudLog",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "archiveCode",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "models",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "settings",
+        "backup": "missing",
+        "restore": "missing"
+      },
+      {
+        "category": "launchAgents",
+        "backup": "missing",
+        "restore": "missing"
+      }
+    ],
+    "device": "unregistered",
+    "release": false
+  },
+  "tasks": [
+    {
+      "kind": "audio",
+      "state": "success"
+    },
+    {
+      "kind": "daily",
+      "state": "success",
+      "date": "2026-12-24",
+      "time": "2026-12-25T11:41:57+08:00"
+    },
+    {
+      "kind": "memory",
+      "state": "success",
+      "date": "2026-12-24",
+      "time": "2026-12-25T03:41:30+00:00"
+    },
+    {
+      "kind": "farm",
+      "state": "success"
+    },
+    {
+      "kind": "garmin",
+      "state": "success",
+      "time": "2026-12-25T08:45:52",
+      "date": "2026-12-24"
+    }
+  ],
+  "productionCLI": "329ed7454ca5df05da1a174b0d04f6cfa6140aafd43aa3fd3f1fa017e59d05d8",
+  "localOnly": true,
+  "release": false,
+  "externalPhysicalDisks": 0,
+  "localDrill": {
+    "db": {
+      "candidates": 11,
+      "checked": 11,
+      "rejected": 0
+    },
+    "audio": {
+      "candidates": 237,
+      "checked": 1,
+      "rejected": 0
+    },
+    "note": {
+      "candidates": 73,
+      "checked": 1,
+      "rejected": 0
+    },
+    "pdf": {
+      "candidates": 1592,
+      "checked": 1,
+      "rejected": 0,
+      "pages": 15,
+      "page": 7
+    }
+  },
+  "cliProbe": {
+    "productionPath": true,
+    "engines": "mock",
+    "passed": false,
+    "unchanged": true,
+    "gzipRecreated": true
+  },
+  "checkedAt": "2026-12-25T15:00:56+08:00"
+}

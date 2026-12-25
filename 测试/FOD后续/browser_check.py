@@ -37,6 +37,8 @@ def run(report):
             'HOME': str(Path(tmp).resolve()), 'SOUNDLOG_BASIC_MEMORY_NOTES': ''}):
         root = Path(tmp).resolve()
         pipeline, memory, farm, ledger, _, selections = seed(root)
+        (pipeline.home/'workbuddy-app.json').write_text(json.dumps({
+            'state':'failed', 'date':'2026-11-27', 'checkedAt':'2026-11-28T10:04:00+08:00'}))
         for label, token in [('私人',PRIVATE), ('未分类',UNKNOWN)]:
             result = search_utterance_queries(pipeline.audio_archive,[token])
             control = [result[0]['totalMatches'],ledger.read_text().count(token),

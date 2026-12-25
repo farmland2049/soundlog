@@ -24,6 +24,13 @@ def notes_root(root, configured=None):
             return selected(MEMORY, Path(root))/'笔记'
         except (ValueError, OSError, KeyError):
             return None
+    from .fod_projects import programs
+    memory = programs(root)['farmersmemory']
+    notes = memory / '笔记'
+    if notes.is_dir():
+        return notes
+    if memory != Path(root).resolve().parent.parent / NOTES_PATH.parent:
+        return None
     return next((parent / NOTES_PATH for parent in Path(root).parents
                  if (parent / NOTES_PATH).is_dir()), None)
 

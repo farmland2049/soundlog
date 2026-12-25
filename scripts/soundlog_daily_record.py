@@ -44,6 +44,8 @@ def audio_source(notes, day):
                  'utterances': len(archive['utterances']), 'acoustics': len(archive['acoustics'])}
     except FileNotFoundError:
         audio = {'state': 'no_entries'}
+    except (OSError, ValueError, KeyError, TypeError):
+        audio = {'state': 'unreadable', 'path': str(notes / 'soundlog/sources' / f'{day}.json')}
 
     return audio
 

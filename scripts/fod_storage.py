@@ -123,7 +123,9 @@ def items(module, root):
 
 
 def files(p, name, *, live=False):
-    # Only exclude known build/runtime artifacts while collecting live input.
+    # Only exclude Finder metadata and known build/runtime artifacts while collecting input.
+    if p.name == '.DS_Store':
+        return
     if live and name in {'记忆库/运行/产品功能/real-e2e/.build', '个人健康管理/佳明同步/.venv'}:
         return
     if live and p.is_symlink() and name == '个人健康管理/记录/2026-10-12-Garmin导入':
@@ -253,7 +255,9 @@ def transfer(module, src, dest, restore=False):
     if any(dest.is_relative_to(p.resolve()) for p, _ in inputs):
         raise ValueError('目标与源位置重叠')
     check_space(dest.parent, inputs, live=not restore)
-    if restore and inventory(src/'data') != meta['files']:
+    expected_files = ({k: v for k, v in meta['files'].items() if Path(k).name != '.DS_Store'}
+                      if restore else None)
+    if restore and inventory(src/'data') != expected_files:
         raise ValueError('备份校验失败')
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp)/'stage'
@@ -280,7 +284,7 @@ def transfer(module, src, dest, restore=False):
                         raise ValueError('复制校验失败 '+rel)
         actual = inventory(out)
         if restore:
-            if actual != meta['files']:
+            if actual != expected_files:
                 raise ValueError('恢复校验失败')
             validate(module, out)
             write(out/MARK, dict(module=module, version=1, id=uuid.uuid4().hex, origins=meta['origins']+[str(dest)]))

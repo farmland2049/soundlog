@@ -158,11 +158,12 @@ class DailyFlowTests(unittest.TestCase):
         self.assertEqual(receipt['precheck']['workLedger']['state'], 'available')
         self.assertEqual(receipt['ledgerStep']['state'], 'ok')
 
-    def test_ledger_failures_always_raise_record_receipt_and_allow_retry(self):
+    def test_ledger_failures_do_not_block_full_flow_and_still_fail_ledger_step(self):
         runner_script = self.memory / '运行环境/统一归档中心/daily_runner.py'
         runner_script.parent.mkdir(parents=True, exist_ok=True)
         runner_script.write_text('# stub\n', encoding='utf-8')
-        # status=failed with verification.status=not_checked MUST still raise & persist receipt!
+        # status=failed with verification.status=not_checked:
+        # 1) In step='all', ledger failure must NOT abort daily publish; deliver receives ledger_step={'state': 'failed', ...}.
         payload = json.dumps({
             'status': 'failed',
             'added_count': 0,
@@ -173,9 +174,21 @@ class DailyFlowTests(unittest.TestCase):
         })
         proc = type('Proc', (), {'returncode': 1, 'stdout': payload, 'stderr': ''})()
         with patch.object(flow.subprocess, 'run', return_value=proc), \
+             patch.object(daily, 'deliver', return_value={'state': 'published', 'date': DAY}) as mock_deliver:
+            res = flow.run_flow(self.p, DAY, self.log.parent, trigger='scheduled', cli='hermes', step='all')
+            self.assertEqual(res['state'], 'published')
+            mock_deliver.assert_called_once()
+            ls = mock_deliver.call_args.kwargs['ledger_step']
+            self.assertEqual(ls['state'], 'failed')
+            self.assertNotIn('sk-1234567890abcdefghijklmnop', ls['error'])
+            self.assertNotIn(str(self.base), ls['error'])
+        self.assertIsNone(daily.active_analysis(self.p))
+
+        # 2) In step='ledger' (explicit single-step run), failure MUST still raise & persist failedStep='ledger'.
+        with patch.object(flow.subprocess, 'run', return_value=proc), \
              patch.object(daily, 'deliver') as mock_deliver:
             with self.assertRaisesRegex(RuntimeError, '工作日结归档失败'):
-                flow.run_flow(self.p, DAY, self.log.parent, trigger='scheduled', cli='hermes')
+                flow.run_flow(self.p, DAY, self.log.parent, trigger='scheduled', cli='hermes', step='ledger')
             mock_deliver.assert_not_called()
 
         receipt = json.loads((self.p.home / 'daily-runs' / f'{DAY}.json').read_text(encoding='utf-8'))
@@ -199,6 +212,16 @@ class DailyFlowTests(unittest.TestCase):
         live = daily.live_progress(self.p)
         self.assertNotIn('abcdef1234567890', json.dumps(live, ensure_ascii=False))
         self.assertNotIn(str(self.base), json.dumps(live, ensure_ascii=False))
+
+    def test_corrupt_audio_source_is_marked_unreadable_without_crashing_prepare(self):
+        from soundlog_daily_record import prepare
+        dest = self.p.notes / 'soundlog/sources' / f'{self.empty_day}.json'
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text('{corrupt', encoding='utf-8')
+        self.empty_ledger.write_text(entry('chat-2', '正常文字记录'), encoding='utf-8')
+        sources = prepare(self.p.notes, self.log.parent, self.empty_day)
+        self.assertEqual(sources['audio']['state'], 'unreadable')
+        self.assertEqual(sources['workLedger']['state'], 'available')
 
     def test_quiet_day_preserves_orphaned_stale_task_links(self):
         features_home = self.p.root / '记忆库/运行/产品功能'

@@ -746,7 +746,7 @@ function pendingAudioNotice(day) {
  const raw=el('button','查看录音原文','history-open');
  raw.type='button';raw.onclick=()=>window.fod.openInspect({route:'days',date:day});box.append(raw);
  const all=el('button','查看全部日期','history-open');all.onclick=()=>{document.querySelector('#date').value='';render()};box.append(all);
- if(!running){const button=el('button','补发该日成果','history-open');button.onclick=()=>{requestedDailyDate=day;window.fod.settings('soundlog')};box.append(button)}
+ if(!running){const button=el('button','补发该日成果','history-open');button.onclick=()=>{requestedDailyDate=day;window.fod.settings('daily')};box.append(button)}
  return box;
 }
 function appendDay(date,q){
@@ -1013,8 +1013,8 @@ void checkRun();
 refreshGarmin();
 
 const settingsDialog=document.querySelector('#settings-dialog'),settingsStatus=document.querySelector('#settings-status');
-document.querySelector('#open-settings').addEventListener('click',()=>window.fod.settings('soundlog'));
-document.querySelector('#fod-sidebar-settings')?.addEventListener('click',()=>window.fod.settings('soundlog'));
+document.querySelector('#open-settings').addEventListener('click',()=>window.fod.settings('daily'));
+document.querySelector('#fod-sidebar-settings')?.addEventListener('click',()=>window.fod.settings('daily'));
 let openingDaily;
 async function loadSoundlogSettings(){
  settingsStatus.textContent='';
@@ -1149,7 +1149,7 @@ function showDailyStatus(result, loadSettings) {
  }
  if(!result.running && last?.ledgerStep){
   const ls=last.ledgerStep;
-  if(ls.state==='failed')details.push('日结归档失败');
+  if(ls.state==='failed')details.push(ls.error?'日结归档失败（已跳过：'+ls.error+'）':'日结归档失败（已跳过）');
   else if(ls.state==='partial')details.push('日结部分来源未读');
   else if(ls.state==='local_only')details.push(last.quietDay?'仅本地核对':'仅本地核对日结');
   else if(ls.placeholderWritten){
@@ -1469,7 +1469,7 @@ async function refreshReminders(){
    button.type='button';
    button.onclick=async()=>{
     requestedDailyDate=day;
-    window.fod.settings('soundlog');
+    window.fod.settings('daily');
     if(openingDaily)await openingDaily;
     if(settingsDialog.open&&dailyReady){
      if(dailyDate.value!==day&&[...dailyDate.options].some(opt=>opt.value===day))dailyDate.value=day;

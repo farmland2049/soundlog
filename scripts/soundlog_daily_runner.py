@@ -248,7 +248,11 @@ def live_progress(pipeline, *, running_override=False, running_date=None, limit=
 
     day = (marker or {}).get('date') or (running_date if running else None)
     receipt = None
-    if day and (runs_dir/f'{day}.json').is_file():
+    desktop = (marker or {}).get('phase') == 'app'
+    if desktop:
+        receipt = {'engine': 'WorkBuddy App', 'trigger': 'scheduled',
+                   'checkedAt': marker.get('startedAt')}
+    elif day and (runs_dir/f'{day}.json').is_file():
         try:
             receipt = json.loads((runs_dir/f'{day}.json').read_text())
         except (OSError, ValueError):
@@ -264,7 +268,7 @@ def live_progress(pipeline, *, running_override=False, running_date=None, limit=
     if state == 'running' and not running:
         state = 'interrupted'
 
-    log_path = runs_dir/f'{day}.log' if day else None
+    log_path = runs_dir/f'{day}.log' if day and not desktop else None
     events = []
     pending_calls = {}
     stage = 'prepare' if running else ('done' if state in ('published', 'reused', 'repaired', 'reused_source_unreadable') else 'idle')
@@ -381,7 +385,11 @@ def live_progress(pipeline, *, running_override=False, running_date=None, limit=
     if running:
         elapsed_seconds = max(0, int(now - first_ts)) if first_ts else 0
         idle_seconds = max(0, int(now - last_ts)) if last_ts else elapsed_seconds
-        if idle_seconds >= 240:
+        if desktop:
+            health = 'active'
+            health_label = 'WorkBuddy App 已取得发布锁'
+            idle_seconds = None
+        elif idle_seconds >= 240:
             health = 'stalled'
             health_label = '疑似卡住'
         elif idle_seconds >= 90:
@@ -406,7 +414,9 @@ def live_progress(pipeline, *, running_override=False, running_date=None, limit=
     current_action = ''
     if running:
         active_pending = list(pending_calls.values())
-        if active_pending:
+        if desktop:
+            current_action = 'WorkBuddy App 正在协调发布，具体步骤可在应用内查看。'
+        elif active_pending:
             cur = active_pending[-1]
             current_action = f"{cur['label']}：{cur['detail']}"
         elif (marker or {}).get('phase') == 'ledger':
@@ -615,7 +625,10 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False, ensure_daily
 
         work_log = work_log.resolve()
         if not check and _sync_audio:
-            fod_daily_flow.sync_archived_audio(pipeline, day)
+            try:
+                fod_daily_flow.sync_archived_audio(pipeline, day)
+            except Exception as sync_error:
+                emit_step('prepare', '音频归档同步失败（已跳过）', _clip(sync_error, 200), is_error=True)
         ledger_blocked = isinstance(ledger_step, dict) and (
             ledger_step.get('state') in ('failed', 'partial') or bool(ledger_step.get('failedSources'))
         )
@@ -639,8 +652,10 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False, ensure_daily
             return {'state': 'ready' if has_input else 'no_sources', 'date': day,
                     'pipelineState': current['state'], 'alreadyPublished': bool(same_input),
                     'cli': cli}
-        unreadable = list(dict.fromkeys(row['path'] for row in text_sources
-                                        if row['state'] == 'unreadable'))
+        unreadable = list(dict.fromkeys(
+            row['path'] for row in (sources['audio'], *text_sources)
+            if row.get('state') == 'unreadable' and row.get('path')
+        ))
         quiet_candidate = ensure_daily and fod_daily_flow.is_quiet_only(sources, ledger_step=ledger_step)
         repair = False
         if same_input:
@@ -925,6 +940,7 @@ def schedule_view(pipeline):
                 'addedCount': ls.get('addedCount'),
                 'placeholderWritten': bool(ls.get('placeholderWritten')),
                 'failedSourcesCount': len(ls.get('failedSources') or ()),
+                **({'error': _clip(ls['error'], 200)} if ls.get('error') else {}),
             }
         unreadable = record.get('unreadableSources', [])
         last_run['unreadableCount'] = len(unreadable)

@@ -1,0 +1,19 @@
+{
+  "completedAt": "2026-12-25T07:01:02.802721+00:00",
+  "syntheticOnly": true,
+  "dependencies": {
+    "python": "3.9.6",
+    "swift": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+    "ffmpeg": "ffmpeg version 9.0.1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "garmin": "0.3.20",
+    "memoryPython": "Python 3.12.14",
+    "documentsPython": "Python 3.14.9",
+    "fluidAudio": "0.17.7"
+  },
+  "passed": {
+    "soundlog": {
+      "binarySHA256": "16e27b9279769185fef64401bde3a192ddca607a30c355d498f57a1702ebab1f",
+      "commit": "7675d8b6c036f77c9bb9ee98ff3fd9be686ac4f5"
+    }
+  }
+}

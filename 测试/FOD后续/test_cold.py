@@ -179,6 +179,37 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(stream.read(),b'synthetic')
             self.assertEqual(row['id'],evidence)
 
+    def test_offload_unencrypted_custom_subdir_and_auto_sync(self):
+        from soundlog_memory import cold_media
+        approve(self.p, self.selections)
+        dev_info = {'mount': str(self.volume), 'uuid': 'UUID-UNENC', 'requireEncrypted': False}
+        with patch.object(cold_media, 'inspect_external_device', return_value=dev_info), \
+             patch.object(cold_media, 'device', return_value=self.volume):
+            res = cold.offload(
+                self.root, self.volume,
+                subdir='AIdata/cold/audio',
+                allow_unencrypted=True,
+                all_processed=True,
+                prune_local=True,
+                auto_offload=True,
+            )
+            self.assertEqual(res['copied'], 1)
+            self.assertEqual(res['pruned'], 1)
+            self.assertFalse(self.original.exists())
+            self.assertTrue((self.volume / 'AIdata/cold/audio/2026-11/20261127120000.wav').is_file())
+            evidence = self.selections[0]['evidence']
+            stream, row, _ = audio_access.open_verified(self.root, evidence)
+            with stream:
+                self.assertEqual(stream.read(), b'synthetic')
+                self.assertEqual(row['id'], evidence)
+        # Offline playback fails cleanly, search still works
+        with patch.object(cold_media, 'device', side_effect=FileNotFoundError):
+            with self.assertRaises(ValueError):
+                audio_access.open_verified(self.root, self.selections[0]['evidence'])
+            self.assertEqual(cold.auto_sync(self.root)['status'], 'offline')
+            result = fod_search.search(self.p, {'query': WORD})
+            self.assertEqual([len(g['hits']) for g in result['groups']], [1, 1, 1])
+
 
 if __name__=='__main__':
     unittest.main()

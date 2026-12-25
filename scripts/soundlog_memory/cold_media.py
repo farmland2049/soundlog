@@ -60,6 +60,30 @@ def _physical_external(data):
     check(data.get('VirtualOrPhysical')=='Physical')
 
 
+def _clean_subdir(value):
+    check(isinstance(value,str) and value and not value.startswith('/') and '\\' not in value)
+    parts = Path(value).parts
+    check(bool(parts) and all(p not in ('','.','..') for p in parts))
+    return '/'.join(parts)
+
+
+def inspect_external_device(mount, *, require_encrypted=True):
+    """Validate a mounted physical external volume and return its pinned descriptor."""
+    path = Path(mount).expanduser()
+    check(path.parent==Path('/Volumes') and path.resolve()==path and path.is_mount())
+    data = _disk_info(path)
+    uuid = data.get('VolumeUUID')
+    check(isinstance(uuid,str) and bool(uuid) and data.get('MountPoint')==str(path))
+    if require_encrypted:
+        encrypted = any(data.get(k) is True for k in ('Encryption','FileVault','Encrypted'))
+        check(encrypted)
+    _physical_external(data)
+    info = {'mount':str(path),'uuid':uuid}
+    if not require_encrypted:
+        info['requireEncrypted'] = False
+    return info
+
+
 def device(info):
     """Registration pins a mount point and UUID. Never follow a reused volume name."""
     path = Path(info['mount'])
@@ -67,8 +91,11 @@ def device(info):
     if not path.is_mount():
         raise FileNotFoundError()
     data = _disk_info(path)
+    require_encrypted = info.get('requireEncrypted', True)
+    check(isinstance(require_encrypted, bool))
     encrypted = any(data.get(k) is True for k in ('Encryption','FileVault','Encrypted'))
-    check(data.get('VolumeUUID')==info['uuid'] and data.get('MountPoint')==str(path) and encrypted)
+    check(data.get('VolumeUUID')==info['uuid'] and data.get('MountPoint')==str(path)
+          and (not require_encrypted or encrypted))
     _physical_external(data)
     return path
 
@@ -83,10 +110,17 @@ def cold_catalog(root):
     if not path.exists() and not path.is_symlink():
         return {}
     info = checked_json(path,16*1024*1024)
+    if 'subdir' in info:
+        _clean_subdir(info['subdir'])
+    if 'autoOffload' in info:
+        check(isinstance(info['autoOffload'], bool))
     check(info['version']==1 and info['sourceId']==identity(st.SOUND,root)
           and info['verified'] is True and isinstance(info['files'],dict)
           and info['device']['uuid'] and all(re.fullmatch('[0-9a-f]{64}',k) and
               isinstance(v,int) and v>0 for k,v in info['files'].items()))
+    if 'paths' in info:
+        check(isinstance(info['paths'], dict) and all(
+            k in info['files'] and _clean_subdir(v) for k, v in info['paths'].items()))
     return info
 
 
@@ -95,9 +129,11 @@ def open_cold(root,row):
     sha = row['sourceSHA256']
     if sha not in catalog.get('files',{}):
         raise ValueError('原录音不在已归档目录，或文件与原文来源哈希不符')
+    subdir = _clean_subdir(catalog.get('subdir', 'FOD-Cold/audio'))
+    rel = _clean_subdir(catalog.get('paths', {}).get(sha, sha))
     try:
         mount = device(catalog['device'])
-        path = local(mount,'FOD-Cold/audio/'+sha)
+        path = local(mount,f'{subdir}/{rel}')
         check(path.is_file() and path.stat().st_dev==mount.stat().st_dev)
         with_handle = os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),'rb')
         try:

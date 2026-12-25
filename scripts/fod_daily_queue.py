@@ -204,6 +204,34 @@ def spawn_worker(pipeline: Pipeline) -> int | None:
     return proc.pid
 
 
+def _request_lock(pipeline, day, step):
+    day_bounds(day)
+    if step not in VALID_STEPS:
+        raise ValueError('不支持的执行步骤')
+    return fod_overview.local(pipeline.home, f'daily-request-{day}-{step}.lock')
+
+
+@contextmanager
+def reserve_request(pipeline, day, step):
+    """Serialize direct requests with queue admission, including the preflight window."""
+    with _request_lock(pipeline, day, step).open('a') as handle:
+        with _queue_lock(pipeline):
+            data = _load_queue_unlocked(pipeline)
+            if _heal_stale_running(pipeline, data):
+                _save_queue_atomic(_queue_path(pipeline), data)
+            reserved = not any(
+                item.get('date') == day and item.get('step', 'all') == step
+                and item.get('status') in ('queued', 'running')
+                for item in data['items'] if isinstance(item, dict)
+            )
+            if reserved:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    reserved = False
+        yield reserved
+
+
 def enqueue(
     pipeline: Pipeline,
     dates: list[str],
@@ -241,7 +269,7 @@ def enqueue(
         }
         now = _now_iso()
         for d in clean_dates:
-            if (d, step) in existing_keys:
+            if (d, step) in existing_keys or fod_overview.busy(_request_lock(pipeline, d, step)):
                 skipped.append(d)
                 continue
             item = {
@@ -402,6 +430,8 @@ def stop_current(pipeline: Pipeline, *, pause_queue: bool = True) -> dict[str, A
     if marker.is_file():
         try:
             m = json.loads(marker.read_text(encoding='utf-8'))
+            if m.get('phase') == 'app' and fod_overview.busy(_delivery_lock_path(pipeline)):
+                raise RuntimeError('请在 WorkBuddy App 内停止该任务，随后结束本次发布协调。')
             if isinstance(m.get('pid'), int):
                 pids.append(m['pid'])
             if isinstance(m.get('date'), str):
