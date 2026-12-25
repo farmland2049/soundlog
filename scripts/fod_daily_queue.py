@@ -595,7 +595,7 @@ def main() -> int:
     w = sub.add_parser('worker')
     w.add_argument('--root', type=Path, default=ROOT)
     w.add_argument('--work-log', type=Path)
-    w.add_argument('--cli', choices=agent_runner.AGENTS)
+    w.add_argument('--cli', choices=agent_runner.PUBLISH_AGENTS)
     args = parser.parse_args()
     pipeline = Pipeline(args.root)
     if args.cmd == 'worker':

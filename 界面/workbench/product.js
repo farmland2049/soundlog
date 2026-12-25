@@ -507,6 +507,9 @@ function garminCard(day, query) {
  const card=el('section',undefined,'report-block personalHealth garmin-dashboard');
  const heading=append(el('div',undefined,'health-heading'),el('h3','佳明健康数据'),el('span','最近 8 天 · 含当天','health-period'));
  card.append(heading);
+ card.append(el('p',summary.metrics.some(metric=>metric.label==='睡眠')
+  ? '睡眠按入夜日期显示，通常在次日上午同步。'
+  : '当晚睡眠暂无同步记录。','quiet'));
  append(card,sleepStageCard(summary));
  const primary=el('div',undefined,'health-primary-grid');
  const secondary=el('div',undefined,'health-secondary-grid');
@@ -1538,15 +1541,15 @@ dailyCheckLog.onclick=async()=>{
  }catch{if(id===compareSeq&&day===dailyDate.value)dailyLogResult.textContent='核对失败，请检查资料位置。'}
  finally{if(id===compareSeq)dailyCheckLog.disabled=false}
 };
-async function scanPublishingCLIs(verify=false) {
+async function scanPublishingCLIs(verify='') {
  dailyScanning=true;
  dailyControls();
- cliScanStatus.textContent=verify?'正在用合成资料验证 Antigravity 的后台命令…':'正在检查本机 CLI 的启动和登录状态…';
+ cliScanStatus.textContent=verify?'正在用合成资料验证后台命令…':'正在检查本机 CLI 的启动和登录状态…';
  cliScanStatus.hidden=false;
  cliScanResults.hidden=true;
  try{
   if(verify){
-   const probe=await fetch(base+'/api/daily-publishing/clis/verify-agy',{method:'POST'});
+   const probe=await fetch(base+'/api/daily-publishing/clis/verify-'+verify,{method:'POST'});
    const check=await probe.json();
    if(!probe.ok)throw Error(check.error||'后台验证失败');
   }
@@ -1573,11 +1576,11 @@ async function scanPublishingCLIs(verify=false) {
     const time=check.checkedAt?' · '+new Date(check.checkedAt).toLocaleString():'';
     item.append(el('p',check.text+time,'cli-check '+check.state));
    }
-   if(agent.id==='agy'&&agent.checks.some(check=>check.state==='passed')){
+   if(['agy','workbuddy'].includes(agent.id)&&agent.checks[0]?.state==='passed'){
     const button=el('button','验证后台命令','history-open');
     button.type='button';
     button.title='仅使用合成任务测试，可能调用模型';
-    button.onclick=()=>scanPublishingCLIs(true);
+    button.onclick=()=>scanPublishingCLIs(agent.id);
     item.append(button);
    }
    return item;

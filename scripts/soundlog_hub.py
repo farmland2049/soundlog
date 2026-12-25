@@ -694,11 +694,12 @@ def handler(root,token):
     except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
      self.reply(400,{'error':str(error)})
     return
-   if urlsplit(self.path).path==prefix+'/api/daily-publishing/clis/verify-agy':
+   if path in (prefix+'/api/daily-publishing/clis/verify-agy', prefix+'/api/daily-publishing/clis/verify-workbuddy'):
+    probe=cli_diagnostics.verify_workbuddy_command if path.endswith('verify-workbuddy') else cli_diagnostics.verify_agy_command
     if not cli_probe_lock.acquire(blocking=False):
-     self.reply(409,{'error':'正在验证 Antigravity 后台命令'});return
+     self.reply(409,{'error':'正在验证后台命令'});return
     try:
-     self.reply(200,cli_diagnostics.verify_agy_command(pipeline))
+     self.reply(200,probe(pipeline))
     except (OSError,ValueError) as error:
      self.reply(400,{'error':str(error)})
     finally:cli_probe_lock.release()
@@ -717,7 +718,7 @@ def handler(root,token):
        step=req.get('step','all')
        cli=daily_runner._configured_cli(daily_runner._agent_config(pipeline))
        if not agent_runner._executable(cli):
-        raise ValueError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
+        raise ValueError(f'本机找不到 {agent_runner.PUBLISH_AGENTS[cli]} CLI')
        res=fod_daily_queue.enqueue(pipeline,dates,trigger='manual',step=step,start_worker=True)
        self.reply(202,{**res,'daily':daily_status()});return
       if action=='stop':

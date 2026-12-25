@@ -68,7 +68,7 @@ def read(notes, day=None):
     if path is None or not path.is_file():
         return {'state': 'missing', 'days': {}}
     start = (date.fromisoformat(day) - timedelta(days=7)).isoformat() if day else '0001-01-01'
-    end = day or '9999-12-31'
+    end = (date.fromisoformat(day) + timedelta(days=1)).isoformat() if day else '9999-12-31'
     try:
         try:
             daily, activities = _query(path, start, end)
@@ -81,7 +81,16 @@ def read(notes, day=None):
     except (OSError, sqlite3.Error):
         return {'state': 'unreadable', 'days': {}}
 
-    by_date = {row['date']: row for row in daily}
+    # Garmin indexes overnight sleep by wake date. FOD displays it on the
+    # preceding evening while leaving the other daily metrics on their source date.
+    sleep_fields = {'sleep_s', 'sleep_score', 'unmeasurable_s', *SLEEP_STAGES}
+    by_date = {}
+    for row in daily:
+        key = row['date']
+        by_date.setdefault(key, {}).update((field, row[field]) for field in METRICS if field not in sleep_fields)
+        if key > '0001-01-01' and any(row[field] is not None for field in sleep_fields):
+            evening = (date.fromisoformat(key) - timedelta(days=1)).isoformat()
+            by_date.setdefault(evening, {}).update((field, row[field]) for field in sleep_fields)
     summaries = {}
     for key in sorted(by_date.keys() | activities.keys()):
         if day and key != day:

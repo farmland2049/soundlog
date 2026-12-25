@@ -1,6 +1,7 @@
 """Run the configured local agent CLI for one Soundlog button action."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,8 +13,9 @@ from .store import write_json
 
 
 AGENTS = {'codex': 'Codex', 'claude': 'Claude Code', 'hermes': 'Hermes'}
+PUBLISH_AGENTS = {**AGENTS, 'workbuddy': 'WorkBuddy'}
 OTHER_CLIS = {'agentapi': 'Antigravity AgentAPI', 'agy': 'Antigravity CLI',
-              'dsh': 'DeepSeek Harness', 'workbuddy': 'WorkBuddy CLI',
+              'dsh': 'DeepSeek Harness',
               'codebuddy': 'CodeBuddy CLI', 'cursor-agent': 'Cursor CLI',
               'gemini': 'Gemini CLI', 'opencode': 'OpenCode', 'aider': 'Aider'}
 WORKBUDDY_CLI = Path('WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy')
@@ -40,17 +42,68 @@ def _executable(agent, *, search_path=None):
     return str(Path(executable).absolute()) if executable else None
 
 
-def cli_options(*, include_discovered=False):
-    candidates = {**AGENTS, **OTHER_CLIS} if include_discovered else AGENTS
+def cli_options(*, include_discovered=False, publishing=True):
+    supported = PUBLISH_AGENTS if publishing else AGENTS
+    candidates = {**supported, **OTHER_CLIS} if include_discovered else supported
     rows = []
     for agent, label in candidates.items():
         path = _executable(agent)
-        if path or agent in AGENTS:
+        if path or agent in supported:
             bundled = bool(path and agent == 'workbuddy'
                            and Path(path).parts[-len(WORKBUDDY_CLI.parts):] == WORKBUDDY_CLI.parts)
             rows.append({'id': agent, 'label': label, 'available': bool(path),
-                         'path': path, 'publishSupported': agent in AGENTS, 'bundled': bundled})
+                         'path': path, 'publishSupported': agent in PUBLISH_AGENTS, 'bundled': bundled})
     return rows
+
+
+def workbuddy_env():
+    """Start the App's bundled runner without inheriting an active WorkBuddy session."""
+    inherited_auth = {
+        'CODEBUDDY_AUTH_TOKEN', 'CODEBUDDY_API_KEY', 'CODEBUDDY_AUTH_SNAPSHOT_PATH',
+        'CODEBUDDY_AUTH_SESSION_FILE_DESCRIPTOR', 'CODEBUDDY_API_KEY_FILE_DESCRIPTOR',
+        'CODEBUDDY_AUTH_TOKEN_FILE_DESCRIPTOR', 'CODEBUDDY_SERVICE_PROXY_URL', 'CODEBUDDY_BASE_URL',
+    }
+    env = {key: value for key, value in os.environ.items() if key != 'NODE_OPTIONS'
+           and (not key.startswith(('CODEBUDDY_', 'WORKBUDDY_', 'ACC_PRODUCT_', 'SANDBOX_'))
+                or key in inherited_auth)}
+    env.update(PATH=background_path(), TZ='Asia/Shanghai',
+               CODEBUDDY_CONFIG_DIR=str(Path.home()/'.codebuddy'),
+               CODEBUDDY_FORCE_LITE_WB_BUNDLE='1', CODEBUDDY_FORCE_HEADLESS_BUNDLE='1')
+    return env
+
+
+def workbuddy_command(executable, *, tools, allowed=(), directories=(), max_turns=40):
+    args = [executable, '-p', '--input-format', 'text', '--output-format', 'stream-json',
+            '--verbose', '--no-session-persistence', '--max-turns', str(max_turns),
+            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+            '--tools', tools, '--permission-mode', 'dontAsk']
+    if directories:
+        args.extend(['--add-dir', *(str(path) for path in directories)])
+    if allowed:
+        args.extend(['--allowedTools', *allowed])
+    return args
+
+
+def workbuddy_error(event):
+    if not event or not event.get('is_error'):
+        return None
+    errors = json.dumps(event.get('errors') or event.get('result') or '', ensure_ascii=False).casefold()
+    if any(message in errors for message in ('authentication required', 'please use /login',
+                                              'not logged in', '请先登录')):
+        return 'WorkBuddy CLI 尚未登录，请在本机终端运行 /login 后重试。'
+    return 'WorkBuddy 报告执行失败，请查看每日发布监控。'
+
+
+def workbuddy_result(lines):
+    result = None
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get('type') == 'result':
+            result = event
+    return result
 
 
 def _validate_settings(data):
@@ -70,7 +123,7 @@ def settings(pipeline):
 
 
 def settings_view(pipeline):
-    return {**settings(pipeline), 'agents': cli_options()}
+    return {**settings(pipeline), 'agents': cli_options(publishing=False)}
 
 
 def save_settings(pipeline, data):

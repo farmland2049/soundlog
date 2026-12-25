@@ -138,7 +138,8 @@ class HubTests(unittest.TestCase):
    command.parent.mkdir(parents=True,exist_ok=True)
    command.write_text('#!/bin/sh\nexit 0\n')
    command.chmod(0o700)
-  workbuddy.write_text('#!/bin/sh\necho "Cannot find module" >&2\nexit 1\n')
+  workbuddy.write_text('#!/bin/sh\n[ "$CODEBUDDY_FORCE_LITE_WB_BUNDLE" = 1 ] && '
+                      '[ "$CODEBUDDY_FORCE_HEADLESS_BUNDLE" = 1 ]\n')
   with patch('soundlog_hub.agent_runner.Path.home', return_value=home), \
        patch.dict('os.environ', {'PATH':str(home/'.local/bin')}):
    status, body = self.req(path)
@@ -150,10 +151,9 @@ class HubTests(unittest.TestCase):
    self.assertFalse(found['gemini']['publishSupported'])
    self.assertEqual(found['dsh']['path'], str(dsh))
    self.assertEqual(found['workbuddy']['path'], str(workbuddy))
-   self.assertFalse(found['workbuddy']['publishSupported'])
+   self.assertTrue(found['workbuddy']['publishSupported'])
    self.assertTrue(found['workbuddy']['bundled'])
-   self.assertEqual(found['workbuddy']['checks'][0]['state'], 'blocked')
-   self.assertIn('缺少模块', found['workbuddy']['checks'][0]['text'])
+   self.assertEqual(found['workbuddy']['checks'][0]['state'], 'passed')
    self.assertFalse(found['agy']['publishSupported'])
    self.assertEqual(found['agy']['checks'][-1]['state'], 'unverified')
    gemini.chmod(0o600)
@@ -176,7 +176,24 @@ class HubTests(unittest.TestCase):
    self.assertEqual(status,200)
    self.assertEqual(json.loads(body)['state'],'blocked')
    from soundlog_memory import cli_diagnostics
-   prior = cli_diagnostics._last_agy_check(self.p, str(executable))
+   prior = cli_diagnostics._last_command_check(self.p, str(executable), cli_diagnostics.AGY_RECEIPT)
    self.assertEqual(prior['state'],'blocked')
    executable.write_text('#!/bin/sh\nexit 1\n# updated\n')
-   self.assertEqual(cli_diagnostics._last_agy_check(self.p,str(executable))['state'],'unverified')
+   self.assertEqual(cli_diagnostics._last_command_check(self.p,str(executable),cli_diagnostics.AGY_RECEIPT)['state'],'unverified')
+
+ def test_workbuddy_scan_and_runner_report_auth_error_despite_zero_exit(self):
+  from soundlog_daily_runner import _run_cli_process
+  executable = self.f.root/'codebuddy'
+  event = json.dumps({'type':'result','is_error':True,'errors':['Authentication required. Please use /login']})
+  executable.write_text('#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" \''+event+'\'\n')
+  executable.chmod(0o700)
+  with patch('soundlog_hub.cli_diagnostics._executable', return_value=str(executable)):
+   path = '/token/api/daily-publishing/clis/verify-workbuddy'
+   self.assertEqual(self.req(path,'POST',origin='https://evil.example')[0],404)
+   status, body = self.req(path,'POST')
+   self.assertEqual(status,200)
+   self.assertEqual(json.loads(body)['state'],'blocked')
+   self.assertIn('尚未登录',json.loads(body)['text'])
+  output = self.f.root/'workbuddy.log'
+  with self.assertRaisesRegex(RuntimeError, '尚未登录'):
+   _run_cli_process([str(executable)], self.f.root, 'synthetic prompt', output, cli='workbuddy')

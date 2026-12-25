@@ -589,7 +589,7 @@ def main():
     parser.add_argument('--work-log', type=Path)
     parser.add_argument('--date')
     parser.add_argument('--trigger', choices=('scheduled', 'manual'), default='manual')
-    parser.add_argument('--cli', choices=agent_runner.AGENTS, default=daily_runner.DEFAULT_CLI)
+    parser.add_argument('--cli', choices=agent_runner.PUBLISH_AGENTS, default=daily_runner.DEFAULT_CLI)
     parser.add_argument('--step', choices=('all', 'ledger', 'publish'), default='all')
     parser.add_argument('--no-empty-day', action='store_true')
     args = parser.parse_args()

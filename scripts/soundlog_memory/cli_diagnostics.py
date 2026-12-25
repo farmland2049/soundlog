@@ -8,19 +8,24 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .agent_runner import _executable, background_path, cli_options
+from .agent_runner import (_executable, background_path, cli_options, workbuddy_command,
+                           workbuddy_env, workbuddy_error, workbuddy_result)
 from .store import write_json
 
 
 HELP_ARGS = {'codex': ['exec', '--help'], 'hermes': ['chat', '--help']}
 AGY_RECEIPT = 'agy-command-check.json'
+WORKBUDDY_RECEIPT = 'workbuddy-command-check.json'
 AGY_MARKER = 'soundlog-synthetic-command-ok'
 
 
-def _run(path, args, directory, timeout=5):
+def _run(path, args, directory, timeout=5, *, agent=None, prompt=None):
+    env = workbuddy_env() if agent == 'workbuddy' else {
+        **os.environ, 'PATH': background_path(), 'TZ': 'Asia/Shanghai',
+    }
     return subprocess.run([path, *args], cwd=directory,
-                          env={**os.environ, 'PATH': background_path(), 'TZ': 'Asia/Shanghai'},
-                          stdin=subprocess.DEVNULL, capture_output=True,
+                          env=env, input=prompt, stdin=subprocess.DEVNULL if prompt is None else None,
+                          capture_output=True,
                           encoding='utf-8', errors='replace', timeout=timeout)
 
 
@@ -30,7 +35,7 @@ def _check(state, text):
 
 def _startup(agent, path, directory):
     try:
-        result = _run(path, HELP_ARGS.get(agent, ['--help']), directory)
+        result = _run(path, HELP_ARGS.get(agent, ['--help']), directory, agent=agent)
     except subprocess.TimeoutExpired:
         return _check('blocked', '后台环境启动自检超时')
     except OSError as error:
@@ -76,8 +81,8 @@ def _signature(path):
     return [str(executable), stat.st_size, stat.st_mtime_ns]
 
 
-def _last_agy_check(pipeline, path):
-    receipt = pipeline.home/AGY_RECEIPT
+def _last_command_check(pipeline, path, name):
+    receipt = pipeline.home/name
     try:
         result = json.loads(receipt.read_text())
         if path and result['signature'] == _signature(path):
@@ -100,7 +105,9 @@ def scan(pipeline):
             checks = [startup]
             if startup['state'] == 'passed':
                 if agent == 'agy':
-                    checks.append(_last_agy_check(pipeline, path))
+                    checks.append(_last_command_check(pipeline, path, AGY_RECEIPT))
+                elif agent == 'workbuddy':
+                    checks.append(_last_command_check(pipeline, path, WORKBUDDY_RECEIPT))
                 elif row['publishSupported']:
                     checks.append(_login(agent, path, directory))
                 else:
@@ -111,6 +118,40 @@ def scan(pipeline):
 
     with ThreadPoolExecutor(max_workers=6) as executor:
         return list(executor.map(inspect, cli_options(include_discovered=True)))
+
+
+def verify_workbuddy_command(pipeline):
+    path = _executable('workbuddy', search_path=background_path())
+    if not path:
+        raise ValueError('后台环境未找到 WorkBuddy CLI')
+    signature = _signature(path)
+    marker_text = 'fod-workbuddy-command-ok'
+    with TemporaryDirectory(prefix='soundlog-workbuddy-verification-') as temporary:
+        directory = Path(temporary)
+        marker = directory/'result.txt'
+        script = directory/'scripts/soundlog_probe.py'
+        script.parent.mkdir()
+        script.write_text(f'from pathlib import Path\nPath("result.txt").write_text({marker_text!r})\n')
+        command = workbuddy_command(path, tools='Bash',
+                                    allowed=('Bash(python3 scripts/soundlog_probe.py *)',), max_turns=5)
+        prompt = ('这是合成验证，不含真实资料。请用 Bash 执行 '
+                  'python3 scripts/soundlog_probe.py status，然后只回答完成。')
+        try:
+            result = _run(path, command[1:], directory, timeout=50, agent='workbuddy', prompt=prompt)
+            event = workbuddy_result(result.stdout.splitlines())
+            if error := workbuddy_error(event):
+                check = _check('blocked', error)
+            elif result.returncode == 0 and marker.is_file() and marker.read_text() == marker_text:
+                check = _check('passed', 'WorkBuddy 已登录，后台命令已用合成资料验证')
+            else:
+                check = _check('blocked', 'WorkBuddy 未成功执行合成命令，请检查 CLI 登录或命令权限')
+        except subprocess.TimeoutExpired:
+            check = _check('unverified', 'WorkBuddy 后台命令验证超时')
+        except OSError:
+            check = _check('blocked', '无法启动 WorkBuddy CLI')
+    check['checkedAt'] = datetime.now(timezone.utc).isoformat()
+    write_json(pipeline.home/WORKBUDDY_RECEIPT, {'signature': signature, 'check': check})
+    return check
 
 
 def verify_agy_command(pipeline):

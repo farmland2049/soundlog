@@ -60,9 +60,17 @@ def verify(pipeline, day):
 def _cli_command(pipeline, cli, work_log):
     executable = agent_runner._executable(cli)
     if not executable:
-        raise RuntimeError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
+        raise RuntimeError(f'本机找不到 {agent_runner.PUBLISH_AGENTS[cli]} CLI')
     selected = agent_runner.settings(pipeline)
     model = selected['model'] if selected['agent'] == cli else ''
+    if cli == 'workbuddy':
+        scripts = ('soundlog_pipeline', 'soundlog_features', 'soundlog_library', 'soundlog_daily_record')
+        commands = [f'Bash(python3 scripts/{script}.py *)' for script in scripts]
+        tools = ('Read', 'Write', 'Edit', 'Glob', 'Grep')
+        return agent_runner.workbuddy_command(
+            executable, tools=','.join(('Bash', *tools)), allowed=(*commands, *tools),
+            directories=dict.fromkeys((pipeline.notes, work_log, pipeline.root)),
+        )
     if cli == 'hermes':
         args = ['chat', '--query-file', '-', '--oneshot', '--ignore-rules',
                 '--toolsets', 'terminal,file', '--source', 'tool', '--format', 'stream-json']
@@ -107,7 +115,7 @@ def _final_message(path, cli):
                 if item.get('type') == 'agent_message':
                     message = item.get('text', '')
             elif event.get('type') == 'result':
-                key = 'result' if cli == 'claude' else 'text'
+                key = 'result' if cli in ('claude', 'workbuddy') else 'text'
                 message = event.get(key, '')
     return message.strip() if isinstance(message, str) else ''
 
@@ -345,7 +353,9 @@ def live_progress(pipeline, *, running_override=False, running_date=None, limit=
                                        'label': '执行摘要', 'detail': summary_text, 'key': True, 'isError': False})
                 elif ev_type == 'result':
                     summary_text = _clip(ev.get('text') or ev.get('result'), 180)
-                    is_err = bool(ev.get('exit_code'))
+                    is_err = bool(ev.get('exit_code') or ev.get('is_error'))
+                    if ev.get('is_error') and (receipt or {}).get('engine') == 'workbuddy':
+                        summary_text = agent_runner.workbuddy_error(ev) or summary_text
                     if is_err:
                         error_count += 1
                     else:
@@ -497,12 +507,14 @@ def _prepare_reading_snapshot(pipeline):
     return True
 
 
-def _run_cli_process(command, cwd, prompt, log_path, *, append=False, timeout=6900):
+def _run_cli_process(command, cwd, prompt, log_path, *, append=False, timeout=6900, cli=None):
     import signal
     log_flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
     with os.fdopen(os.open(log_path, log_flags, 0o600), 'w', encoding='utf-8') as log:
+        offset = os.fstat(log.fileno()).st_size
         proc = subprocess.Popen(
             command, cwd=cwd, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+            env=agent_runner.workbuddy_env() if cli == 'workbuddy' else None,
             text=True, start_new_session=True,
         )
         try:
@@ -526,6 +538,13 @@ def _run_cli_process(command, cwd, prompt, log_path, *, append=False, timeout=69
                 except (subprocess.TimeoutExpired, OSError):
                     pass
             raise
+        if cli == 'workbuddy':
+            with log_path.open('rb') as stream:
+                stream.seek(offset)
+                event = agent_runner.workbuddy_result(
+                    line.decode('utf-8', errors='replace') for line in stream)
+            if error := agent_runner.workbuddy_error(event):
+                raise RuntimeError(error)
         if proc.returncode != 0:
             raise subprocess.CalledProcessError(proc.returncode, command)
 
@@ -671,7 +690,7 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False, ensure_daily
 保存必要审阅材料和简短执行摘要，摘要中勿放原文、健康细节或令牌。"""
         command = _cli_command(pipeline, cli, work_log)
         _run_cli_process(command, getattr(pipeline, "code", pipeline.root), prompt, log_path,
-                         append=_append_log, timeout=6900)
+                         append=_append_log, timeout=6900, cli=cli)
         with pipeline.lock():
             after_state = pipeline.state()
         # Check the agent's completion marker only when no pipeline change was made.
@@ -742,7 +761,7 @@ def _configured_cli(config):
     if '--cli' not in args:
         return DEFAULT_CLI
     cli = args[args.index('--cli') + 1]
-    if cli not in agent_runner.AGENTS:
+    if cli not in agent_runner.PUBLISH_AGENTS:
         raise ValueError('LaunchAgent 中的发布 CLI 无效')
     return cli
 
@@ -966,7 +985,7 @@ def start_manual(pipeline, day=None, step='all'):
     work_log = _work_log(config)
     cli = _configured_cli(config)
     if not agent_runner._executable(cli):
-        raise ValueError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
+        raise ValueError(f'本机找不到 {agent_runner.PUBLISH_AGENTS[cli]} CLI')
     runtime = pipeline.home/'daily-runs'
     runtime.mkdir(parents=True, exist_ok=True)
     command = ['/usr/bin/python3', str(Path(__file__).resolve()), '--root', str(getattr(pipeline, "code", pipeline.root)),
@@ -988,7 +1007,7 @@ def save_schedule(pipeline, *, enabled, time, cli=None, work_log=None):
     if type(enabled) is not bool or not isinstance(time, str) or not re.fullmatch(
             r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', time):
         raise ValueError('请选择有效的发布时间')
-    if cli is not None and (not isinstance(cli, str) or cli not in agent_runner.AGENTS):
+    if cli is not None and (not isinstance(cli, str) or cli not in agent_runner.PUBLISH_AGENTS):
         raise ValueError('请选择支持的发布 CLI')
     with (pipeline.home/'daily-schedule.lock').open('a') as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -1010,7 +1029,7 @@ def _save_schedule(pipeline, enabled, time, cli, work_log):
             and work_log is None and not log_mismatches(current, pipeline.home/'daily-runs/launchd.log')):
         return schedule_view(pipeline)
     if enabled and not agent_runner._executable(cli, search_path=agent_runner.background_path()):
-        raise ValueError(f'本机找不到 {agent_runner.AGENTS[cli]} CLI')
+        raise ValueError(f'本机找不到 {agent_runner.PUBLISH_AGENTS[cli]} CLI')
     work_log = work_log if work_log is not None else _work_log(current)
     hour, minute = map(int, time.split(':'))
     runtime = pipeline.home/'daily-runs'
@@ -1073,7 +1092,7 @@ def main():
     parser.add_argument('--work-log', type=Path)
     parser.add_argument('--date')
     parser.add_argument('--trigger', choices=('scheduled', 'manual'), default='manual')
-    parser.add_argument('--cli', choices=agent_runner.AGENTS)
+    parser.add_argument('--cli', choices=agent_runner.PUBLISH_AGENTS)
     parser.add_argument('--time')
     parser.add_argument('--step', choices=('all', 'ledger', 'publish'), default='all')
     parser.add_argument('--no-empty-day', action='store_true')

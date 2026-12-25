@@ -35,10 +35,14 @@ class GarminHealthTests(unittest.TestCase):
         self.assertEqual(data['state'], 'available')
         self.assertEqual(list(data['days']), ['2026-12-14'])
         day = data['days']['2026-12-14']
-        self.assertEqual({r['label']: r['delta'] for r in day['comparisons']}, {'睡眠': -120, '静息心率': 4})
+        self.assertEqual({r['label']: r['delta'] for r in day['comparisons']}, {'睡眠': 180, '静息心率': 4})
         self.assertIn({'label': '步数', 'value': 0, 'unit': '步'}, day['metrics'])
         self.assertEqual((day['activityCount'], day['activityMinutes']), (2, 25))
-        self.assertEqual(garmin_health.read(self.notes, '2026-12-13')['state'], 'no_entries')
+        self.assertIn({'label': '睡眠', 'value': 600, 'unit': '分钟'}, day['metrics'])
+        previous = garmin_health.read(self.notes, '2026-12-13')['days']['2026-12-13']
+        self.assertEqual(previous['metrics'], [{'label': '睡眠', 'value': 300, 'unit': '分钟'}])
+        latest = garmin_health.read(self.notes, '2026-12-15')['days']['2026-12-15']
+        self.assertNotIn('睡眠', [metric['label'] for metric in latest['metrics']])
 
     def test_missing_and_unreadable(self):
         with patch.dict('os.environ', {'SOUNDLOG_GARMIN_DB': str(self.path.with_name('absent.db'))}):
@@ -57,7 +61,7 @@ class GarminHealthTests(unittest.TestCase):
             payload = {'sleep': {'dailySleepDTO': {'lightSleepSeconds': 10000,
                        'unmeasurableSleepSeconds': 30}}, 'private': 'not exported'}
             conn.execute('UPDATE daily SET deep_s=?,rem_s=?,awake_s=?,raw=? WHERE date=?',
-                         (3600, 4400, 600, json.dumps(payload), '2026-12-14'))
+                         (3600, 4400, 600, json.dumps(payload), '2026-12-15'))
         result = garmin_health.read(self.notes, '2026-12-14')
         stages = result['days']['2026-12-14']['sleepStages']
         self.assertEqual({s['id']: s['seconds'] for s in stages['stages']},
@@ -71,7 +75,7 @@ class GarminHealthTests(unittest.TestCase):
             for col in ('deep_s', 'rem_s', 'awake_s', 'raw'):
                 conn.execute(f'ALTER TABLE daily ADD COLUMN {col}')
             conn.execute('UPDATE daily SET deep_s=0, rem_s=360, awake_s=0,raw=? WHERE date=?',
-                         ('invalid json', '2026-12-14'))
+                         ('invalid json', '2026-12-15'))
         result = garmin_health.read(self.notes, '2026-12-14')
         stages = result['days']['2026-12-14']['sleepStages']
         self.assertEqual([s['seconds'] for s in stages['stages']], [0, None, 360, 0])
