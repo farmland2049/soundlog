@@ -12,6 +12,7 @@ import tempfile
 import time
 from zoneinfo import ZoneInfo
 from .store import write_json
+from . import cold_media
 
 AUDIO = {'.mp3', '.wav', '.m4a', '.aac', '.flac'}
 STABLE_SECONDS = 60
@@ -107,13 +108,36 @@ def sha(path):
     return h.hexdigest()
 
 
-def copy_recording(root, item, seen):
+def cold_index(root):
+    catalog = cold_media.cold_catalog(Path(root).resolve())
+    files = catalog.get('files', {})
+    names = {}
+    for digest, relative in catalog.get('paths', {}).items():
+        name = Path(relative).name
+        if names.setdefault(name, digest) != digest:
+            raise ValueError('冷存清单存在同名冲突')
+    return files, names
+
+
+def copy_recording(root, item, seen, cold=None):
     source=Path(item['source']);before=source.stat()
     if source.is_symlink() or not source.is_file():raise ValueError('源文件不是普通文件或为符号链接')
     if time.time()-before.st_mtime<STABLE_SECONDS:raise RecordingNotReady('文件仍在写入，稍后再试')
     if before.st_size==0:raise ValueError('源文件为空')
     inbox=Path(root)/'录音/待处理';archive=Path(root)/'录音/已归档';inbox.mkdir(parents=True,exist_ok=True)
     name=item['stamp']+source.suffix.lower();dest=inbox/name
+    files, names = cold if cold is not None else cold_index(root)
+    if name in names or before.st_size in files.values():
+        digest = sha(source)
+        after = source.stat()
+        if not os.path.samestat(before, after) or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise RecordingNotReady('核对冷存期间源文件发生变化，稍后重试')
+        if name in names and names[name] != digest:
+            raise ValueError('冷存已有同名不同内容的录音，保留源文件且不覆盖')
+        if digest in files:
+            if files[digest] != before.st_size:
+                raise ValueError('冷存登记大小不符，保留源文件等待核查')
+            return {'decision':'duplicate','name':name,'sha256':digest,'location':'cold'}
     # A hidden temporary file is never visible to the audio scanner.
     fd,temp=tempfile.mkstemp(prefix='.import-',dir=inbox);temp=Path(temp)
     try:
@@ -172,10 +196,16 @@ def collect(root, *, memo_directory=None, today=None, mounted_directories=None, 
         if waiting:
             notes.extend({'source':source,'reason':'文件仍在写入，稍后再试'} for source in waiting)
             candidates=[]
+    if candidates:
+        try:
+            cold = cold_index(root)
+        except cold_media.ERRORS:
+            notes.extend({'source':item['source'],'reason':'冷存清单异常，保留源文件，修复后重试'} for item in candidates)
+            candidates=[]
     if candidates and on_copy_start is not None:
         on_copy_start()
     for item in candidates:
-        try:outcomes.append({**item,**copy_recording(root,item,seen)})
+        try:outcomes.append({**item,**copy_recording(root,item,seen,cold)})
         except RecordingNotReady as error:
             waiting.append(item['source'])
             notes.append({'source':item['source'],'reason':str(error)})

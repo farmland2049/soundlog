@@ -1,5 +1,6 @@
 """Soundlog cold-audio preview and verified external-drive offload."""
 import argparse
+import fcntl
 import hashlib
 from datetime import date, datetime
 import json
@@ -132,7 +133,36 @@ def preview(root, today, holds=(), *, all_processed=False):
             'releasedBytes':0,'requiresReview':True}
 
 
-def offload(root, mount, *, subdir='AIdata/cold/audio', allow_unencrypted=False,
+def audit(root):
+    """Compare local originals to the registered list. No drive or backup is assumed."""
+    root = Path(root).resolve()
+    catalog = cold_media.cold_catalog(root)
+    registered = catalog.get('files', {})
+    archive = local(root, '录音/已归档')
+    hashes = set()
+    for folder in (archive, local(root, '录音/待处理')):
+        if not folder.exists():
+            continue
+        for path in folder.iterdir():
+            if path.suffix.lower() in AUDIO:
+                hashes.add(record(path, 'audio')['sha256'])
+    missing = registered.keys() - hashes
+    return dict(registered=len(registered), alsoLocal=len(registered.keys() & hashes),
+                noLocalMatch=len(missing), noLocalBytes=sum(registered[h] for h in missing),
+                localUnregistered=len(hashes - registered.keys()),
+                deviceVerified=False, independentBackupVerified=False)
+
+
+def offload(root, mount, **options):
+    # The workbench and mount watcher may notice the same volume simultaneously.
+    root = Path(root).resolve()
+    lock = local(root, '记忆库/运行/自动管线/cold-sync.lock')
+    with lock.open('a') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _offload(root, mount, **options)
+
+
+def _offload(root, mount, *, subdir='AIdata/cold/audio', allow_unencrypted=False,
             all_processed=True, prune_local=False, holds=(), auto_offload=True):
     """Copy verified processed recordings to an external drive and register cold-audio.json."""
     root = Path(root).resolve()
@@ -235,11 +265,24 @@ def offload(root, mount, *, subdir='AIdata/cold/audio', allow_unencrypted=False,
     }
 
 
+def pending(root):
+    root = Path(root).resolve()
+    registered = cold_media.cold_catalog(root).get('files', {})
+    groups, skipped = candidates(root, datetime.now(ZONE).date(), all_processed=True)
+    items = [item for _, group in groups for item in group
+             if item['kind'] == 'audio' and item['sha256'] not in registered]
+    return dict(pending=len(items), candidateBytes=sum(i['bytes'] for i in items), skippedGroups=skipped)
+
+
 def auto_sync(root):
+    return sync_registered(root)
+
+
+def sync_registered(root, *, manual=False):
     """If cold-audio.json opts into autoOffload and the registered drive is mounted, offload new audio."""
     root = Path(root).resolve()
     catalog = cold_media.cold_catalog(root)
-    if not catalog or not catalog.get('autoOffload'):
+    if not catalog or (not manual and not catalog.get('autoOffload')):
         return {'mode': 'auto_sync', 'status': 'disabled'}
     dev = catalog['device']
     try:
@@ -250,14 +293,20 @@ def auto_sync(root):
         idle(root)
     except ValueError:
         return {'mode': 'auto_sync', 'status': 'busy'}
+    # A retained local original must not trigger a full rehash every 30 seconds.
+    names = {Path(rel).name for rel in catalog.get('paths', {}).values()}
+    archive = local(root, '录音/已归档')
+    if not manual and (not archive.exists() or not any(
+            p.suffix.lower() in AUDIO and p.name not in names for p in archive.iterdir())):
+        return {'mode': 'auto_sync', 'status': 'current'}
     result = offload(
         root,
         mount,
         subdir=catalog.get('subdir', 'FOD-Cold/audio'),
         allow_unencrypted=not dev.get('requireEncrypted', True),
         all_processed=True,
-        prune_local=True,
-        auto_offload=True,
+        prune_local=False,
+        auto_offload=catalog.get('autoOffload', False),
     )
     result['status'] = 'synced'
     return result
@@ -273,6 +322,7 @@ def main():
     parser.add_argument('--allow-unencrypted',action='store_true',help='允许未加密的物理外置盘（仍校验 UUID 与 SHA-256）')
     parser.add_argument('--prune-local',action='store_true',help='在冷存校验并登记完成后删除本机已归档原音')
     parser.add_argument('--no-auto-offload',action='store_true',help='登记时不启用连盘自动迁移')
+    parser.add_argument('--audit', action='store_true', help='只读比对本机原音和冷存清单，未连接设备时不能证明盘上副本可用')
     parser.add_argument('--auto-sync',action='store_true',help='若已登记冷存盘在线且管线空闲，自动迁移新完成的录音')
     args = parser.parse_args()
     try:
@@ -280,7 +330,9 @@ def main():
             if not re.fullmatch('[0-9a-f]{64}',item):
                 require(date.fromisoformat(item).isoformat()==item)
         root = st.sound_root(Path(__file__).resolve().parents[1])
-        if args.auto_sync:
+        if args.audit:
+            print(json.dumps(audit(root), ensure_ascii=False, indent=2))
+        elif args.auto_sync:
             print(json.dumps(auto_sync(root),ensure_ascii=False,indent=2))
         elif args.offload:
             print(json.dumps(offload(

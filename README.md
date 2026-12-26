@@ -249,4 +249,12 @@ python3 scripts/soundlog_pipeline.py prepare-analysis --date YYYY-MM-DD
 - `python3 -B scripts/soundlog_windows.py` 快速统计原件、压缩件大小和历史清理记录，不解压。
 - `python3 -B scripts/soundlog_windows.py --verify` 只读校验全部现存明细，可加 `--date YYYY-MM-DD` 限定录音开始日。
 
-新版本支持原始 NDJSON 及其 gzip 副本，原件优先，压缩副本按解压后的原始内容校验。生成副本不会自动删除原件。在隔离副本中，可用 `python3 -B scripts/soundlog_windows.py --runs <副本运行历史目录> --date YYYY-MM-DD --restore` 还原缺失的原格式。已有原件只做比对。参见[第三阶段验收报告](测试/FOD三期/第三阶段验收报告.md)。
+新版本支持原始 NDJSON 及其 gzip 副本，原件优先，压缩副本按解压后的原始内容校验。手动批量生成副本保留原件。收件箱新录音在分析完成并归档后自动压缩，逐字节核对、检查行数和原始 SHA-256，压缩有效后仅移除对应的未压缩明细。失败时保留原文件，错误见 audio.log。在隔离副本中，可用 `python3 -B scripts/soundlog_windows.py --runs <副本运行历史目录> --date YYYY-MM-DD --restore` 还原缺失的原格式。已有原件只做比对。参见[第三阶段验收报告](测试/FOD三期/第三阶段验收报告.md)。
+
+### FOD 本机存储与每日检查（2026-12-26）
+
+程序和日常文字留本机，原音可在登记盘同步。录音笔导入会检查冷存清单，断盘也可识别重复。自动同步保留本机原音。设置 → 储存与任务可查看登记条数和设备状态，统计容量时会按内容核对本机录音。核对也可运行 `python3 -B scripts/fod_cold.py --audit`，不写入资料。
+
+本机保留 WorkBuddy 每天 10:00 的安排，Soundlog 的同名定时入口保持停用。昨日简报卡片按北京时间检查昨日成果及归档，手动触发会单独标明。缺少成果时可确认补发，进入现有手动队列。排队、已归档或状态无法核实时不重复提交。
+
+在「储存与任务 → 冷存同步与备份」可预览并同步原音、选择外置备份盘、运行全量或增量备份，再选批次验证恢复。长时间操作由本机工作台后台执行，结果保存在任务记录中。三个模块和补充资料的覆盖情况、缺失原音以及同盘风险可在批次回执查看。备份目录用 `AIdata/backups`，恢复验证用临时空目录。详见 [FOD 后续开发计划](FOD后续开发计划.md#储存与任务的验收)。

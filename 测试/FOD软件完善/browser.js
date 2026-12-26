@@ -49,6 +49,9 @@ async function test(browser){
  await a.click('#fod-tab-overview');
  await a.waitForFunction(()=>document.querySelector('#fod-imports').innerText.includes('新增 1'));
  check('模型程序失联时不开放重试',!await a.locator('#fod-tasks button').count()&&(await a.innerText('#fod-engine')).includes('不可用'));
+ check('近期简报记录保留日期与触发方式',
+   (await a.locator('#fod-publish-history').textContent()).includes(day+' · 失败')
+   &&(await a.locator('#fod-publish-history').textContent()).includes('定时'));
  await a.click('#backup-details summary');
  await a.waitForFunction(()=>document.querySelectorAll('#backup-status .fod-info-row').length===9);
  check('未登记设备时九类均不放行',(await a.innerText('#backup-status')).split('均未核实').length===10);
@@ -141,17 +144,39 @@ async function test(browser){
  await a.request.post(url+'fixture-wake');
  await a.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  await a.waitForFunction(()=>document.querySelector('#fod-imports').innerText.includes('新增 4'));
- check('模拟唤醒后刷新导入回执',await a.locator('#fod-tasks button').count()===1);
+ check('模拟唤醒后刷新导入回执',await a.locator('#fod-tasks button:has-text("重试失败的简报发布")').count()===1);
  await b.click('#fod-tab-overview');
- await b.locator('#fod-tasks button').waitFor();
+ await b.locator('#fod-tasks button:has-text("重试失败的简报发布")').waitFor();
  const retry=async page=>{
   page.once('dialog',dialog=>dialog.accept());
   const response=page.waitForResponse(r=>r.url()===url+'api/daily-publishing'&&r.request().method()==='POST');
-  await page.click('#fod-tasks button');
+  await page.click('#fod-tasks button:has-text("重试失败的简报发布")');
   return (await response).status();
  };
  const codes=(await Promise.all([retry(a),retry(b)])).sort();
  check('双窗口只接受一次重试',codes.join(',')==='202,409',codes);
+ step='昨日漏跑补发';
+ const catchup=a.getByRole('button',{name:'补发昨日简报'});
+ await catchup.waitFor();
+ a.once('dialog',dialog=>dialog.accept());
+ const catchupResponse=a.waitForResponse(url+'api/daily-publishing/queue');
+ await catchup.click();
+ const response=await catchupResponse;
+ const result=await response.json();
+ check('昨日漏跑可以单独补发',response.status()===202&&result.added.length===1&&result.added[0].trigger==='manual');
+ const stale=await b.request.post(url+'api/daily-publishing/queue',{data:{action:'catchup',dates:[result.added[0].date]}});
+ check('第二窗口重复补发被拦截',stale.status()===400);
+ step='储存任务和恢复验证';
+ await a.click('#fod-storage-tools summary');
+ await a.locator('#fod-backup-device option').filter({hasText:'验收盘'}).waitFor({state:'attached'});
+ await a.selectOption('#fod-backup-device','0');
+ for(const [action,label] of [['full','全量备份'],['incremental','增量备份'],['verify','恢复验证']]){
+  if(action!=='verify')a.once('dialog',dialog=>dialog.accept());
+  await a.locator('[data-storage-action="'+action+'"]').click();
+  await a.getByText(label+' · 完成',{exact:true}).waitFor();
+  check(label+'通过正式页面入口并生成回执',true);
+ }
+ check('恢复后可查看 SQLite 和原音回执',(await a.innerText('#fod-backup-history')).includes('个数据库'));
  await a.click('#close-settings');
  step='改写后没有新增条目';
  const reminders=a.waitForResponse(url+'api/fod/reminders');

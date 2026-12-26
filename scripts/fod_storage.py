@@ -234,7 +234,7 @@ def check_jobs(module, root):
                 print(f'无法检查启动项 {label}，请核对配置。')
 
 
-def transfer(module, src, dest, restore=False):
+def transfer(module, src, dest, restore=False, *, reuse=None):
     src, dest = Path(src).resolve(), Path(dest).expanduser().resolve()
     if dest.exists() or dest.is_relative_to(src) or not dest.parent.is_dir():
         raise ValueError('请选择已有父目录下全新的目标路径，不能位于源目录内')
@@ -254,7 +254,10 @@ def transfer(module, src, dest, restore=False):
             meta['garminAlias'] = (src/'个人健康管理/记录/2026-10-12-Garmin导入').is_symlink()
     if any(dest.is_relative_to(p.resolve()) for p, _ in inputs):
         raise ValueError('目标与源位置重叠')
-    check_space(dest.parent, inputs, live=not restore)
+    if reuse is None:
+        check_space(dest.parent, inputs, live=not restore)
+    else:
+        check_space(dest.parent)
     expected_files = ({k: v for k, v in meta['files'].items() if Path(k).name != '.DS_Store'}
                       if restore else None)
     if restore and inventory(src/'data') != expected_files:
@@ -279,7 +282,10 @@ def transfer(module, src, dest, restore=False):
                 if not restore and p.suffix in ('.db', '.sqlite', '.sqlite3'):
                     snapshot(p, target)
                 else:
-                    shutil.copy2(p, target)
+                    if reuse is None or not reuse(p, target, rel):
+                        if reuse is not None:
+                            check_space(target.parent, [(p, p.name)])
+                        shutil.copy2(p, target)
                     if sha(target) != sha(p):
                         raise ValueError('复制校验失败 '+rel)
         actual = inventory(out)

@@ -1,5 +1,5 @@
 """Storage and task status with an explicit, guarded daily retry action."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import fcntl
 import json
 import re
@@ -60,7 +60,27 @@ def storage(pipeline, scan=False):
         except ERRORS:
             if 'path' in row:
                 row['state'] = 'incomplete'
-    return {'modules': rows, 'checkedAt': datetime.now(ZONE).isoformat(timespec='seconds'),
+    cold = {'state': 'unknown'}
+    if rows[0]['state'] == 'ready':
+        import fod_cold
+        from soundlog_memory import cold_media
+        import subprocess
+        import plistlib
+        try:
+            catalog = cold_media.cold_catalog(pipeline.root)
+            cold = {'state': 'unregistered'}
+            if catalog:
+                cold.update(state='invalid', registered=len(catalog['files']))
+                try:
+                    cold_media.device(catalog['device'])
+                    cold['state'] = 'online'
+                except FileNotFoundError:
+                    cold['state'] = 'offline'
+                if scan:
+                    cold['audit'] = fod_cold.audit(pipeline.root)
+        except ERRORS + (subprocess.SubprocessError, plistlib.InvalidFileException):
+            cold['state'] = 'invalid'
+    return {'cold': cold, 'modules': rows, 'checkedAt': datetime.now(ZONE).isoformat(timespec='seconds'),
             'backup': 'unverified', 'restore': 'unverified'}
 
 
@@ -223,6 +243,47 @@ def workbuddy_task(pipeline):
     return row
 
 
+def yesterday_status(pipeline, now=None):
+    """WorkBuddy is external. Only claim what the target day's local evidence proves."""
+    from fod_app_publish import verified
+    now = now or datetime.now(ZONE)
+    day = (now.date() - timedelta(days=1)).isoformat()
+    result = dict(date=day, state='unknown', canRetry=False)
+    try:
+        path = local(pipeline.home, f'daily-runs/{day}.json')
+        record = st.read(path) if path.exists() else {}
+        if record and record.get('date') != day:
+            return result
+        app = workbuddy_task(pipeline)
+        if app and app.get('date') == day:
+            result['workbuddy'] = app['state']
+        if record.get('trigger') in ('scheduled','manual','retry'):
+            result['trigger'] = record['trigger']
+        if busy(local(pipeline.home,'daily-delivery.lock')):
+            return dict(result, state='busy')
+        queue = local(pipeline.home, 'daily-queue.json')
+        data = st.read(queue) if queue.exists() else {}
+        if any(item.get('date') == day and item.get('status') in ('queued','running')
+               for item in data.get('items', [])):
+            return dict(result, state='paused' if data.get('paused') else 'queued')
+        if pipeline.notes is None or pipeline.state()['state'] != 'idle':
+            return result
+        if verified(pipeline, day):
+            return dict(result, state='verified')
+        if record.get('state') in ('no_sources','no_substantive_input') or result.get('workbuddy') == 'empty':
+            return dict(result, state='empty')
+        if now.hour < 10:
+            return dict(result, state='waiting')
+        if data.get('paused'):
+            return dict(result, state='paused')
+        if record.get('state') == 'failed' or result.get('workbuddy') == 'failed':
+            return dict(result, state='failed', canRetry=True)
+        return dict(result, state='unverified' if record or result.get('workbuddy') else 'missing',
+                    canRetry=True)
+    except ERRORS:
+        return result
+
+
 def tasks(pipeline):
     result = []
     for module, kind in ((st.SOUND, 'audio'), (st.SOUND, 'daily'), (st.MEMORY, 'memory'), (st.FARM, 'farm')):
@@ -264,6 +325,28 @@ def tasks(pipeline):
     if app:
         result.append(app)
     return {'tasks': result, 'garmin': garmin_task(pipeline), 'imports': import_status(pipeline)}
+
+
+def delivery_history(pipeline):
+    """Recent dated receipts, without returning source paths or log content."""
+    folder = local(pipeline.home, 'daily-runs')
+    seen = []
+    for path in sorted(folder.glob('????-??-??.json'), reverse=True)[:14]:
+        try:
+            if path.resolve() != path or not path.is_file() or path.stat().st_size > 1024*1024:
+                continue
+            record = st.read(path)
+            day = date.fromisoformat(record['date']).isoformat()
+            if day != path.stem:
+                continue
+            row = {'date': day, 'kind': 'daily', 'state': classify('daily', record, path)}
+            task_details(row, record)
+            if record.get('checkedAt'):
+                row['time'] = datetime.fromisoformat(record['checkedAt']).isoformat(timespec='seconds')
+            seen.append(row)
+        except ERRORS:
+            continue
+    return seen
 
 
 def import_status(pipeline):

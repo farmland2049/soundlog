@@ -179,6 +179,38 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(stream.read(),b'synthetic')
             self.assertEqual(row['id'],evidence)
 
+    def test_auto_sync_keeps_local_and_audit_counts(self):
+        dev = {'mount': str(self.volume), 'uuid': 'mock'}
+        with patch.object(cold.cold_media, 'inspect_external_device', return_value=dev), patch.object(
+                cold.cold_media, 'device', return_value=self.volume):
+            cold.offload(self.root, self.volume, holds=[self.sha])
+            self.assertEqual(cold.audit(self.root)['localUnregistered'], 1)
+            self.assertEqual(cold.auto_sync(self.root)['pruned'], 0)
+            self.assertTrue(self.original.is_file())
+            self.assertEqual(cold.audit(self.root)['alsoLocal'], 1)
+            self.assertEqual(cold.auto_sync(self.root)['status'], 'current')
+            self.original.unlink()
+            self.assertEqual(cold.audit(self.root)['noLocalMatch'], 1)
+
+    def test_yesterday_reminder(self):
+        from datetime import datetime
+        import fod_overview
+        at = datetime.fromisoformat('2026-11-28T10:01:00+08:00')
+        status = lambda: fod_overview.yesterday_status(self.p, at)
+        with patch('fod_app_publish.verified', return_value=False):
+            self.assertEqual(fod_overview.yesterday_status(self.p, at.replace(hour=9))['state'], 'waiting')
+            self.assertTrue(status()['canRetry'])
+            write_json(self.p.home/'daily-runs/2026-11-26.json', {'date':'2026-11-26','state':'published'})
+            self.assertEqual(status()['state'], 'missing')
+            write_json(self.p.home/'daily-queue.json', {'items':[{'date':DAY,'status':'queued'}]})
+            self.assertFalse(status()['canRetry'])
+            write_json(self.p.home/'daily-queue.json', {'items':[]})
+            write_json(self.p.home/'daily-runs'/f'{DAY}.json', {'date':DAY,'state':'published','trigger':'manual'})
+            self.assertEqual(status()['state'], 'unverified')
+        with patch('fod_app_publish.verified', return_value=True):
+            self.assertEqual(status()['trigger'], 'manual')
+            self.assertFalse(status()['canRetry'])
+
     def test_offload_unencrypted_custom_subdir_and_auto_sync(self):
         from soundlog_memory import cold_media
         approve(self.p, self.selections)

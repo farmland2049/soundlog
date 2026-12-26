@@ -252,15 +252,34 @@
   <div class="fod-inline-actions"><h3>储存位置</h3><button class="history-open" id="fod-scan">统计容量</button><button class="history-open" id="fod-refresh">刷新状态</button></div>
   <div id="fod-storage" role="status"></div>
   <p>按各项目备份范围统计逻辑大小。Farmland 只统计知识库及桌面工作区，登记在外的原件另算。</p>
+  <details id="fod-storage-tools">
+   <summary>冷存同步与备份</summary>
+   <p>同步后保留本机原音。备份覆盖三个模块、在线冷存原音和已登记的补充资料。设备离线、源不可读或存在未纳入的链接时，请查看本次覆盖情况。</p>
+   <div class="fod-inline-actions">
+    <button type="button" class="history-open" data-storage-action="preview">查看待同步录音</button>
+    <button type="button" class="history-open" data-storage-action="sync">同步冷存</button>
+   </div>
+   <div class="fod-inline-actions">
+    <label>备份设备 <select id="fod-backup-device"></select></label>
+    <button type="button" class="history-open" id="fod-backup-devices-refresh">刷新设备</button>
+    <button type="button" class="history-open" data-storage-action="incremental">增量备份</button>
+    <button type="button" class="history-open" data-storage-action="full">全量备份</button>
+   </div>
+   <div class="fod-inline-actions">
+    <label>备份批次 <select id="fod-backup-batch"></select></label>
+    <button type="button" class="history-open" data-storage-action="verify">验证恢复</button>
+   </div>
+   <p id="fod-backup-message" role="status"></p>
+   <div id="fod-backup-history"></div>
+  </details>
   <details id="backup-details">
    <summary>独立备份与恢复抽验</summary>
    <p>仅核对回执和清单。2026 年 12 月 19 日的本机演练不计作独立备份。</p>
    <div id="backup-status" role="status"></div>
   </details>
-  <p>2026 年 12 月 18 日实测 102 份环境声明细。若全部压缩且移除对应原件，预计节省 5.83 GiB。当前已释放量未核实。</p>
  </div>
  <div class="settings-section"><h3>最近任务</h3><p id="fod-imports"></p><p id="fod-engine"></p><div id="fod-tasks" role="status"></div>
-  <p>仅显示最近回执。处理异常请回到对应应用，核对记录后再决定是否重试。</p>
+  <details><summary>近期简报回执</summary><div id="fod-publish-history"></div></details>
  </div>
 </section>
 <section id="fod-setting-scope" role="tabpanel" aria-labelledby="fod-tab-scope" hidden>

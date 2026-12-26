@@ -334,10 +334,104 @@ window.fod = (() => {
     }catch{if(id===backupSeq)panel.textContent='暂时无法读取备份回执。'}
   }
   byId('backup-details').ontoggle=()=>{if(byId('backup-details').open)void loadBackup()};
+  const storageTools=byId('fod-storage-tools');
+  const targetSelect=byId('fod-backup-device');
+  const batchSelect=byId('fod-backup-batch');
+  const storageMessage=byId('fod-backup-message');
+  const storageLabels={preview:'待同步预览',sync:'冷存同步',full:'全量备份',incremental:'增量备份',verify:'恢复验证'};
+  let storageTargets=[], storageActive=false, storagePoll=0, storageRequest=0;
+  const storageActions=Array.from(storageTools.querySelectorAll('[data-storage-action]'));
+  function refreshBatches(){
+    const previous=batchSelect.value;
+    const target=storageTargets[Number(targetSelect.value)];
+    const batches=target?.batches||[];
+    batchSelect.replaceChildren(new Option('选择备份批次',''));
+    for(const batch of batches)batchSelect.add(new Option(shortTime(batch.completedAt)+' · '+storageLabels[batch.mode]+(batch.restoredAt?' · 恢复已验证':''),batch.batch));
+    batchSelect.value=batches.some(batch=>batch.batch===previous)?previous:(batches[0]?.batch||'');
+    refreshStorageButtons();
+  }
+  function refreshStorageButtons(){
+    const target=targetSelect.value!=='' && storageTargets[Number(targetSelect.value)];
+    for(const button of storageActions){
+      const action=button.dataset.storageAction;
+      button.disabled=storageActive || (['full','incremental','verify'].includes(action) && !target)
+        || (action==='verify' && !batchSelect.value);
+    }
+  }
+  function storageDetails(row){
+    const result=row.result||{};
+    if(row.error)return row.error;
+    if(row.action==='preview' && result.pending!==undefined)
+      return '待同步 '+result.pending+' 个 · '+(result.candidateBytes/1048576).toFixed(1)+' MiB · 未通过检查 '+result.skippedGroups+' 组';
+    if(row.action==='sync' && result.copied!==undefined)return '新增 '+result.copied+' 个 · 已登记 '+result.registeredTotal+' 个 · 本机原音保留';
+    if(row.action==='verify' && result.databases!==undefined)
+      return '恢复 '+result.databases+' 个数据库、'+result.coldRestored+' 个冷存原音 · '+result.batch;
+    if(result.batch){
+      const names={originals:'专业原件',cloudLog:'云日志',archiveCode:'归档程序',models:'模型',settings:'设置',launchAgents:'启动项'};
+      const extras=Object.entries(result.extras||{}).map(([key,info])=>names[key]+' '+info.files+' 个'
+        +(info.skipped?'，跳过 '+info.skipped+' 个':info.files?'':'，无可备份文件'));
+      return '复用 '+result.reused+' 个文件 · 冷存覆盖 '+result.covered+' 个，未覆盖 '+result.missing+' 个'
+        +(result.covered?(result.separateDisk?' · 跨物理盘，待核对恢复回执':' · 同盘或未核实物理隔离'):'')+' · '+result.batch+(extras.length?' · '+extras.join(' · '):'');
+    }
+    return '';
+  }
+  async function loadStorageActions(withDevices=false){
+    clearTimeout(storagePoll);
+    if(!storageTools.open)return;
+    const request=++storageRequest;
+    try{
+      const data=await api('/storage-actions'+(withDevices?'?devices=1':''));
+      if(request!==storageRequest)return;
+      const wasActive=storageActive;
+      storageActive=data.active;
+      if(data.devices){
+        const selected=targetSelect.value===''?null:storageTargets[Number(targetSelect.value)];
+        storageTargets=data.devices.filter(target=>!target.unavailable);
+        targetSelect.replaceChildren(new Option(storageTargets.length?'选择外置盘':'暂无可用外置盘',''));
+        for(const [i,target] of storageTargets.entries())
+          targetSelect.add(new Option(target.name+(target.encrypted?' · 已加密':' · 未加密'),String(i)));
+        const index=selected?storageTargets.findIndex(d=>d.uuid===selected.uuid && d.mount===selected.mount):-1;
+        if(index>=0)targetSelect.value=String(index);
+        refreshBatches();
+      }
+      const history=byId('fod-backup-history');
+      history.replaceChildren();
+      const states={running:'进行中',success:'完成',partial:'部分覆盖',failed:'失败',interrupted:'已中断'};
+      for(const row of data.runs.slice(0,12))
+        statusCard(history,storageLabels[row.action]+' · '+states[row.state],
+          [shortTime(row.completedAt||row.startedAt),storageDetails(row)].filter(Boolean).join(' · '));
+      refreshStorageButtons();
+      if(storageActive)storagePoll=setTimeout(()=>loadStorageActions(false),1200);
+      else if(wasActive && !withDevices)void loadStorageActions(true);
+    }catch{
+      if(request===storageRequest)storageMessage.textContent='暂时无法读取储存任务。';
+    }
+  }
+  storageTools.ontoggle=()=>loadStorageActions(true);
+  targetSelect.onchange=refreshBatches;
+  batchSelect.onchange=refreshStorageButtons;
+  byId('fod-backup-devices-refresh').onclick=()=>loadStorageActions(true);
+  for(const button of storageActions)button.onclick=async()=>{
+    const action=button.dataset.storageAction;
+    const target=targetSelect.value===''?null:storageTargets[Number(targetSelect.value)];
+    if(['full','incremental'].includes(action)
+      && !window.confirm('将三个模块资料写入 '+target.name+' 的 AIdata/backups？'
+        +(target.encrypted?'':' 此设备未加密。')))return;
+    storageActive=true;
+    refreshStorageButtons();
+    storageMessage.textContent='';
+    try{
+      const response=await fetch(base+'/storage-actions',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action,uuid:target?.uuid,mount:target?.mount,batch:batchSelect.value})});
+      if(!response.ok)storageMessage.textContent=(await response.json()).error;
+    }catch{storageMessage.textContent='未能确认提交，请核对下方任务记录。';}
+    await loadStorageActions(false);
+  };
   let overviewRequest=0;
   async function refreshOverview(scan){
     const id=++overviewRequest;
     if(byId('backup-details').open)void loadBackup();
+    if(storageTools.open)void loadStorageActions(true);
     const storage=byId('fod-storage'), tasks=byId('fod-tasks');
     const scanButton=byId('fod-scan');
     byId('fod-engine').textContent='';
@@ -348,6 +442,36 @@ window.fod = (() => {
     api('/tasks').then(data=>{
       if(id!==overviewRequest)return;
       tasks.replaceChildren();
+      const publicationHistory=byId('fod-publish-history');
+      publicationHistory.replaceChildren();
+      for(const row of data.history||[]){
+        const trigger={manual:'手动',scheduled:'定时',retry:'重试'}[row.trigger];
+        statusCard(publicationHistory,row.date+' · '+taskStates[row.state],
+          [trigger,row.time?shortTime(row.time):'',row.reason].filter(Boolean).join(' · '));
+      }
+      const yesterday=data.yesterday;
+      if(yesterday){
+        const labels={verified:'简报和归档已核实',empty:'无可发布资料',waiting:'等待 10:00 发布',
+          busy:'发布任务占用中，稍后刷新',queued:'已在发布队列',paused:'队列已暂停，请在每日发布中检查',
+          failed:'发布失败',missing:'已过 10:00，未见发布回执',unverified:'成果或归档尚未核实',unknown:'暂时无法核实，请检查记忆库和任务状态'};
+        const parts=[labels[yesterday.state]];
+        const trigger={manual:'手动',scheduled:'定时',retry:'重试'}[yesterday.trigger];
+        if(trigger)parts.push('最近回执为'+trigger+'触发');
+        parts.push(yesterday.workbuddy?'WorkBuddy 回执'+taskStates[yesterday.workbuddy]:'未见当日 WorkBuddy 回执');
+        const card=statusCard(tasks,'昨日简报 · '+yesterday.date,parts.join(' · '));
+        if(yesterday.canRetry && data.engineAvailable)action(card,'补发昨日简报',async button=>{
+          if(!window.confirm('使用当前发布设置补发 '+yesterday.date+' 的日结和简报？'))return;
+          try{
+            const response=await fetch(base.replace(/fod$/,'daily-publishing/queue'),{
+              method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({action:'catchup',dates:[yesterday.date],step:'all'})});
+            const result=await response.json();
+            if(!response.ok)throw Error();
+            button.remove();
+            line(card,'small',result.added?.length?'已加入发布队列，请稍后刷新核实成果。':'未重复提交，请刷新核对队列。');
+          }catch{line(card,'small','未确认补发，请刷新检查任务状态。')}
+        });
+      }
       const imported=data.imports;
       byId('fod-imports').textContent='录音导入 · '+taskStates[imported.state]+(imported.date?
         ' · '+imported.date+'　新增 '+imported.copied+'，重复 '+imported.duplicates+'，跳过 '+imported.skipped:'');
@@ -393,6 +517,17 @@ window.fod = (() => {
         let detail={unavailable:'位置不可用，请在原应用检查目录、权限和身份',incomplete:'统计中断，请检查链接或权限',ready:'可用'}[row.state];
         if(row.files!==undefined)detail+=' · '+row.files.toLocaleString()+' 个文件 · '+(row.bytes/1048576).toLocaleString(undefined,{maximumFractionDigits:2})+' MiB';
         statusCard(storage,moduleNames[row.module]+'　'+detail,row.path);
+      }
+      if(data.cold){
+        const cold=data.cold;
+        const states={online:'已连接登记设备',offline:'设备离线',invalid:'设备或清单异常',unknown:'未核实',unregistered:'未登记'};
+        const parts=[];
+        if(cold.registered!==undefined)parts.push('登记 '+cold.registered+' 条');
+        if(cold.audit){
+          parts.push('本机另有 '+cold.audit.alsoLocal+' 条相同录音','原音副本待核实 '+cold.audit.noLocalMatch+' 条','本机未登记 '+cold.audit.localUnregistered+' 条');
+        }
+        parts.push('本机无匹配的录音可能只剩冷存原音');
+        statusCard(storage,'原音冷存 · '+states[cold.state],parts.join(' · '));
       }
       line(storage,'small','检查时间 '+shortTime(data.checkedAt));
     }catch{if(id===overviewRequest)storage.textContent='暂时无法统计，请稍后刷新。'}

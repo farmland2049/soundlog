@@ -14,6 +14,33 @@ class AudioSourceTests(unittest.TestCase):
   p=folder/name;p.write_bytes(content)
   if stable:os.utime(p,(time.time()-120,time.time()-120))
   return p
+ def cold(self,p):
+  import hashlib
+  key=hashlib.sha256(p.read_bytes()).hexdigest()
+  catalog=dict(version=1,verified=True,sourceId=src.cold_media.identity('soundlog',self.root.resolve()),
+               files={key:p.stat().st_size},paths={key:'2026-11/'+p.name},device={'uuid':'test','mount':'/Volumes/test'})
+  src.write_json(src.home(self.root)/'cold-audio.json',catalog)
+
+ def test_offline_duplicate_new_and_collision(self):
+  p=self.audio(self.external,'20261117100420.mp3',b'old')
+  self.cold(p)
+  self.audio(self.external,'20261117100520.mp3',b'new')
+  with patch.object(src.cold_media,'device',side_effect=AssertionError):
+   r=src.collect(self.root)
+  self.assertEqual((r['copied'],r['duplicates']),(1,1))
+  self.assertFalse((self.root/'录音/待处理'/p.name).exists())
+  self.assertEqual(p.read_bytes(),b'old')
+  self.audio(self.external,p.name,b'xyz')
+  self.assertEqual(src.collect(self.root)['skipped'],1)
+  self.assertFalse((self.root/'录音/待处理'/p.name).exists())
+
+ def test_invalid_catalog_holds_import(self):
+  p=self.audio(self.external,'20261117100420.mp3')
+  src.write_json(src.home(self.root)/'cold-audio.json',{})
+  r=src.collect(self.root)
+  self.assertEqual((r['skipped'],r['copied']),(1,0))
+  self.assertTrue(p.exists())
+
  def test_normalizes_copy_preserves_original_and_deduplicates_after_archive(self):
   p=self.audio(self.external,'20261117 100420-title.m4a');before=p.read_bytes()
   r=src.collect(self.root,memo_directory=self.memo);self.assertEqual(r['copied'],1)

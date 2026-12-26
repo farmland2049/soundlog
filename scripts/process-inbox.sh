@@ -179,6 +179,9 @@ PYARCHIVE
             continue
         fi
         echo "[归档] 源录音已移动至: $ARCHIVE_DIR/${filename} (供后续决定是否删除)"
+        if ! python3 -B scripts/soundlog_windows.py --compact-run "$file_out"; then
+            echo "[提醒] 声学明细压缩未完成，保留原文件，继续归档。" >&2
+        fi
         success_count=$((success_count + 1))
     else
         echo "[失败] ${filename} 处理未完全成功（退出码 $?）。"

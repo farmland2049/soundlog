@@ -12,6 +12,7 @@ import time
 import soundlog_daily_runner as daily_runner
 import fod_overview
 import fod_devices
+import fod_backup
 import fod_search
 import fod_scope
 import fod_memory_settings
@@ -295,6 +296,8 @@ def handler(root,token):
       self.reply(200,daily_runner.reminders(pipeline));return
      if path==prefix+'/api/fod/memory':
       self.reply(200,fod_memory_settings.state_view(pipeline));return
+     if path==prefix+'/api/fod/storage-actions':
+      self.reply(200,fod_backup.view(pipeline,include_devices=param('devices')=='1'));return
      if path==prefix+'/api/fod/coverage':
       self.reply(200,fod_devices.coverage(pipeline));return
      if path==prefix+'/api/fod/storage':
@@ -307,6 +310,8 @@ def handler(root,token):
       return
      if path==prefix+'/api/fod/tasks':
       data=fod_overview.tasks(pipeline)
+      data["yesterday"]=fod_overview.yesterday_status(pipeline)
+      data["history"]=fod_overview.delivery_history(pipeline)
       try:
        daily_task=next((row for row in data['tasks'] if row['kind']=='daily'),{})
        engine=daily_runner._configured_cli(daily_runner._agent_config(pipeline))
@@ -542,6 +547,19 @@ def handler(root,token):
   def do_POST(self):
    if not self.allowed():self.send_error(404);return
    path=urlsplit(self.path).path
+   if path==prefix+'/api/fod/storage-actions':
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if self.headers.get_content_type()!='application/json' or not 0<length<=4096:
+      raise ValueError('只接受本机页面的 JSON 请求。')
+     request=json.loads(self.rfile.read(length))
+     result=fod_backup.start(pipeline,request,lambda work:threading.Thread(target=work,daemon=True).start())
+     self.reply(202,result)
+    except BlockingIOError:
+     self.reply(409,{'error':'已有储存任务正在运行。'})
+    except fod_backup.ERRORS as error:
+     self.reply(400,{'error':str(error)})
+    return
    if path in {prefix+'/api/'+name for name in ('garmin-events','memory-search','memory-excerpt','memory-explain')}:
     action=path.rsplit('/',1)[-1]
     model_lock=False
@@ -712,7 +730,11 @@ def handler(root,token):
      if not isinstance(req,dict):raise ValueError('队列请求格式无效')
      action=req.get('action')
      with daily_control_lock:
-      if action=='enqueue':
+      if action in ('enqueue','catchup'):
+       if action=='catchup':
+        status=fod_overview.yesterday_status(pipeline)
+        if not status['canRetry'] or req.get('dates')!=[status['date']] or req.get('step','all')!='all':
+         raise ValueError('昨日状态已变化，请刷新后核对。')
        if pipeline.notes is None:raise ValueError('未找到正式 FarmersMemory 笔记目录')
        dates=req.get('dates')
        step=req.get('step','all')
@@ -850,7 +872,8 @@ def handler(root,token):
     with question_lock:pending=bool(question_jobs)
     with meeting_refine_lock:refining=bool(meeting_refine_active)
     if (time.monotonic()-last_access>=90 and not answer_lock.locked()
-        and not memory_answer_lock.locked() and not pending and not refining):
+        and not memory_answer_lock.locked() and not pending and not refining
+        and not fod_overview.busy(pipeline.home/'storage-actions.lock')):
      server.shutdown()
      return
    finally:

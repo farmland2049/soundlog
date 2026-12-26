@@ -43,6 +43,26 @@ class WindowStorageTests(unittest.TestCase):
     def publish(self):
         return audio_archive.publish(self.runs,self.audio,self.out)
 
+    def test_compact_completed_then_restore(self):
+        self.assertEqual(windows.compact_completed(self.raw.parent)['state'], 'compacted')
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(windows.compact_completed(self.raw.parent)['state'], 'unchanged')
+        windows.restore(self.raw)
+        self.assertEqual(self.raw.read_bytes(), self.data)
+
+    def test_compact_refuses_bad_copy_and_incomplete_run(self):
+        self.gz.write_bytes(b'broken')
+        with self.assertRaises(ValueError):
+            windows.compact_completed(self.raw.parent)
+        self.gz.unlink()
+        manifest = self.raw.parent/'run-manifest.json'
+        doc = json.loads(manifest.read_bytes())
+        doc['modules']['soundEvents']['state'] = 'running'
+        write_json(manifest, doc)
+        with self.assertRaises(ValueError):
+            windows.compact_completed(self.raw.parent)
+        self.assertEqual(self.raw.read_bytes(), self.data)
+
     def test_cross_day(self):
         baseline = self.publish()
         self.assertEqual(len(baseline['days']),2)

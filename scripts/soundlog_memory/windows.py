@@ -1,4 +1,4 @@
-"""Lossless companion files. Never replace or remove source NDJSON or manifests."""
+"""Lossless companion files. Only compact_completed may remove a verified raw sidecar."""
 import gzip
 import hashlib
 import json
@@ -81,6 +81,36 @@ def compress(path):
         return dict(result, state='created')
     finally:
         stage.unlink(missing_ok=True)
+
+
+def compact_completed(folder):
+    """Compact one completed run. Leave existing gzip-only runs alone."""
+    from .audio_archive import MODULES
+    folder = Path(folder).absolute()
+    if folder.resolve() != folder:
+        raise ValueError('运行目录包含链接')
+    path = folder / NAME
+    if not path.exists() and not path.is_symlink():
+        return {'state': 'unchanged'}
+    manifest = folder / 'run-manifest.json'
+    if manifest.is_symlink() or (folder / 'sound-events.json').is_symlink():
+        raise ValueError('声学记录不可为链接')
+    modules = json.loads(manifest.read_bytes())['modules']
+    if not all(modules[key]['state'] == 'completed' for key in MODULES):
+        raise ValueError('分析尚未全部完成')
+    before = path.lstat()
+    compress(path)
+    target = packed(path)
+    saved = target.lstat()
+    result = verify(path, compare=True)
+    for file, old in ((path, before), (target, saved)):
+        now = file.lstat()
+        if not os.path.samestat(old, now) or (old.st_size, old.st_mtime_ns) != (now.st_size, now.st_mtime_ns):
+            raise ValueError('校验期间明细发生变化')
+    if result['gzipBytes'] >= result['originalBytes']:
+        return dict(result, state='retained')
+    path.unlink()
+    return dict(result, state='compacted')
 
 
 def restore(path):

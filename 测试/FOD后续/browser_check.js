@@ -22,7 +22,7 @@ async function test(browser){
   step='打开设置并等待发布接口';
   const daily=page.waitForResponse(url+'api/daily-publishing');
   if(width>500)await page.click('#open-settings');
-  else await page.evaluate(()=>window.fod.settings('soundlog'));
+  else await page.evaluate(()=>window.fod.settings('daily'));
   const status=await daily, payload=await status.json();
   const select=page.locator('#daily-target-date');
   if(mode==='broken'){
@@ -71,7 +71,7 @@ async function test(browser){
     check('三个模块均完成容量统计',(await page.innerText('#fod-storage')).split('MiB').length===4);
     await page.waitForFunction(()=>document.querySelector('#fod-tasks').innerText.includes('WorkBuddy App'));
     const taskText=await page.innerText('#fod-tasks');
-    check('六类任务含佳明和桌面发布回执',await page.locator('#fod-tasks .fod-info-row').count()===6 &&
+    check('昨日状态及六类任务含佳明和桌面发布回执',await page.locator('#fod-tasks .fod-info-row').count()===7 && taskText.includes('昨日简报') &&
       ['佳明 · 每日同步','WorkBuddy App · 简报发布','请查看 WorkBuddy 任务记录','定时触发'].every(x=>taskText.includes(x)));
   }
   await page.click('#fod-tab-search');
