@@ -6,9 +6,9 @@
 
 **WorkBuddy 桌面 App 独立定时任务**按以下顺序协调发布。仅适用于 App 直接分步执行的任务。经 FOD 发布入口启动的 CLI 已由父进程持锁，跳过这三步。
 
-1. 确定前一日并完成工作日结核对后，在 Soundlog 目录运行 `python3 scripts/fod_app_publish.py begin --date YYYY-MM-DD`，日期替换为目标日。命令成功后保留返回的 ticket 和 expires。遇到同日排队、已有任务、命令失败或过期，立即停止本轮发布并报告原因。
-2. 在有效期内执行同日核对、分析和成果发布。其他日期占用、输入缺失、运行异常或用户要求停止时也要执行结束步骤。
-3. 结束时运行 `python3 scripts/fod_app_publish.py finish --date YYYY-MM-DD --ticket 本次编号 --outcome published`。只有正文和成果页回读成功才可报告已发布。无资料时用 empty，失败或中止用 failed。核验失败时先核实原因并用 failed 释放。进程意外中断且无法结束时，协调锁最迟在 115 分钟后自动释放。编号仅在本机使用。
+1. 确定前一个北京时间自然日。若要补齐工作日结，先用 `python3 scripts/fod_app_publish.py begin --date YYYY-MM-DD` 取得发布协调锁，再执行日结、取材和发布。遇到同日排队、已有任务、命令失败或过期时停止。保留本次返回的 ticket 和 expires。
+2. 若只做巡检或准备重试，先运行 `python3 scripts/fod_app_publish.py preflight --date YYYY-MM-DD`。它按实际所在进程读取三类资料。reusable 表示简报与归档已经核实，且三类当前资料与原取材一致。busy 表示已有任务。recheck 表示当前来源有变化或无法比较，保留已有成果并核对缺项。pending 表示成果尚未核实。只有需要写入时再取得协调锁。
+3. 锁内运行同日核对、分析和成果发布。结束时执行 `python3 scripts/fod_app_publish.py finish --date YYYY-MM-DD --ticket 本次编号 --outcome published`。只有正文和成果页回读成功才可用 published。无资料用 empty，失败或中止用 failed。进程意外中断时协调锁最迟在 115 分钟后释放。编号仅在本机使用。
 
 
 macOS LaunchAgent 每天按 Soundlog App「设置 → 每日发布」中的本机时间运行 `scripts/soundlog_daily_runner.py`，默认 10:00。选中的 CLI 按北京时间处理前一个自然日的已有归档，默认使用 Hermes。先用 `soundlog_daily_record.py --date YYYY-MM-DD --work-log <工作日志目录>` 只读核对当天来源，确认有实质内容后再创建分析请求。可以续做同日未完成任务。其他日期占用管线时保留当前任务并报告阻塞。当天只有自动执行回执或没有实质资料时结束本轮。

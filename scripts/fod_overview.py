@@ -220,20 +220,24 @@ def task_details(row, data):
                 break
 
 
-def workbuddy_task(pipeline):
-    row = {'kind': 'workbuddy', 'trigger': 'scheduled', 'state': 'invalid'}
+def workbuddy_receipt(pipeline, path, *, archived=False):
+    row = {'kind': 'workbuddy', 'state': 'invalid'}
     try:
-        path = local(pipeline.home, 'workbuddy-app.json')
-        if not path.exists():
-            return None
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > 16*1024:
+            return row
         data = st.read(path)
-        row['date'] = date.fromisoformat(data['date']).isoformat()
+        day = date.fromisoformat(data['date']).isoformat()
+        if archived and (path.stem != day or data['state'] == 'running'):
+            return row
+        row['date'] = day
         row['time'] = datetime.fromisoformat(data['checkedAt']).isoformat(timespec='seconds')
+        if data.get('startedAt'):
+            row['startedAt'] = datetime.fromisoformat(data['startedAt']).isoformat(timespec='seconds')
         row['state'] = {'published': 'success', 'failed': 'failed', 'interrupted': 'interrupted',
                         'empty': 'empty', 'running': 'interrupted'}.get(data['state'], 'unknown')
         if data['state'] == 'running' and busy(local(pipeline.home, 'daily-delivery.lock')):
             marker = st.read(local(pipeline.home, 'active-daily-analysis.json'))
-            if marker.get('phase') == 'app' and marker['pid'] == data['pid']:
+            if marker.get('phase') == 'app' and marker.get('date') == day and marker['pid'] == data['pid']:
                 row['state'] = 'running'
                 row['stage'] = '应用内处理'
         if row['state'] == 'failed':
@@ -241,6 +245,17 @@ def workbuddy_task(pipeline):
     except ERRORS:
         pass
     return row
+
+
+def workbuddy_task(pipeline, day=None):
+    path = pipeline.home/'workbuddy-app.json'
+    latest = workbuddy_receipt(pipeline, path) if path.exists() or path.is_symlink() else None
+    if day is None or (latest and latest.get('date') == day):
+        return latest
+    path = pipeline.home/'workbuddy-runs'/(day+'.json')
+    if path.exists() or path.is_symlink():
+        return workbuddy_receipt(pipeline, path, archived=True)
+    return None
 
 
 def yesterday_status(pipeline, now=None):
@@ -254,7 +269,7 @@ def yesterday_status(pipeline, now=None):
         record = st.read(path) if path.exists() else {}
         if record and record.get('date') != day:
             return result
-        app = workbuddy_task(pipeline)
+        app = workbuddy_task(pipeline, day)
         if app and app.get('date') == day:
             result['workbuddy'] = app['state']
         if record.get('trigger') in ('scheduled','manual','retry'):
@@ -346,7 +361,13 @@ def delivery_history(pipeline):
             seen.append(row)
         except ERRORS:
             continue
-    return seen
+    workbuddy = pipeline.home/'workbuddy-runs'
+    if workbuddy.resolve() == workbuddy:
+        for path in sorted(workbuddy.glob('????-??-??.json'), reverse=True)[:14]:
+            row = workbuddy_receipt(pipeline, path, archived=True)
+            if row.get('date') and row['state'] != 'invalid':
+                seen.append(row)
+    return sorted(seen, key=lambda row: (row['date'], row.get('time', '')), reverse=True)
 
 
 def import_status(pipeline):

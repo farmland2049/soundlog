@@ -70,6 +70,11 @@ async function test(browser){
     await page.waitForFunction(()=>document.querySelector('#fod-storage').innerText.includes('MiB'));
     check('三个模块均完成容量统计',(await page.innerText('#fod-storage')).split('MiB').length===4);
     await page.waitForFunction(()=>document.querySelector('#fod-tasks').innerText.includes('WorkBuddy App'));
+    await page.locator('#fod-publish-history').locator('..').locator('summary').click();
+    const oldReceipt=await page.innerText('#fod-publish-history');
+    check('旧 WorkBuddy 日期回执与开始时间可回查',
+      oldReceipt.includes('2026-11-26 · 成功')&&oldReceipt.includes('WorkBuddy App')
+      &&oldReceipt.includes('开始 2026-11-27 10:00:00'));
     const taskText=await page.innerText('#fod-tasks');
     check('昨日状态及六类任务含佳明和桌面发布回执',await page.locator('#fod-tasks .fod-info-row').count()===7 && taskText.includes('昨日简报') &&
       ['佳明 · 每日同步','WorkBuddy App · 简报发布','请查看 WorkBuddy 任务记录','定时触发'].every(x=>taskText.includes(x)));
@@ -77,6 +82,27 @@ async function test(browser){
   await page.click('#fod-tab-search');
   if(mode==='normal'){
     const data=await submit(word,all,[1,1,1],'共同词',['ready','ready','ready']);
+    step='三模块带出处的综合回答';
+    await page.click('#fod-answer-tools summary');
+    await page.fill('#fod-question','模拟制动有哪些记录？');
+    const answerEvent=page.waitForResponse(url+'api/fod/work-answer');
+    await page.click('#fod-answer-run');
+    const answerResponse=await answerEvent;
+    const answer=await answerResponse.json();
+    check('综合回答接口返回三类证据',answerResponse.ok()&&answer.sources.length===3,{http:answerResponse.status(),error:answer.error});
+    await page.waitForFunction(()=>document.querySelector('#fod-answer-result').innerText.includes('模型调用 0 次'));
+    check(step,answerResponse.ok()&&answer.sources.length===3&&answer.sources.find(source=>source.module==='farmland').ref.page===7
+      &&clean(JSON.stringify(answer))&&(await page.innerText('#fod-answer-result')).includes('第 7 页'));
+    await page.selectOption('#fod-answer-model','test-local');
+    const modelEvent=page.waitForResponse(url+'api/fod/work-answer');
+    await page.click('#fod-answer-run');
+    const modelAnswer=await (await modelEvent).json();
+    await page.waitForFunction(()=>document.querySelector('#fod-answer-result').innerText.includes('输出 22 Token'));
+    check('分歧保留双方出处与模型用量',modelAnswer.mode==='model'
+      &&modelAnswer.sections[0].sourceIds.length===2&&modelAnswer.metrics.inputTokens===81
+      &&(await page.innerText('#fod-answer-result')).includes('分歧'));
+    await page.click('#fod-matches + details summary');
+    await submit(word,all,[1,1,1],'返回联合检索',['ready','ready','ready']);
     const hits=data.groups.map(g=>g.hits[0]);
     check('三处命中内容和出处准确',hits[0].text===word+' 原话'&&hits[0].ref.start===0&&hits[0].ref.end===1
       &&hits[1].text==='- 做了什么：'+word+' 讨论'&&hits[1].ref.entry==='demo:a'&&hits[2].text===word+' 资料'
@@ -124,6 +150,6 @@ async function test(browser){
     for(width of mode==='normal'?[1280,390]:[1280])await test(browser);
   }finally{await browser.close()}
 })().catch(error=>{
-  checks.push({width,name:step,passed:false,observed:error.name});
+  checks.push({width,name:step,passed:false,observed:error.message.split("\n").slice(0,8).join(" ")});
   process.exitCode=1;
 }).finally(()=>console.log(JSON.stringify(checks)));

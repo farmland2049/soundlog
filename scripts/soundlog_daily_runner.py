@@ -250,7 +250,7 @@ def live_progress(pipeline, *, running_override=False, running_date=None, limit=
     receipt = None
     desktop = (marker or {}).get('phase') == 'app'
     if desktop:
-        receipt = {'engine': 'WorkBuddy App', 'trigger': 'scheduled',
+        receipt = {'engine': 'WorkBuddy App',
                    'checkedAt': marker.get('startedAt')}
     elif day and (runs_dir/f'{day}.json').is_file():
         try:
@@ -648,14 +648,25 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False, ensure_daily
         text_sources = [sources['dailySummary'], sources['workLedger'], sources['workLog'], *sources['events']]
         has_input = (sources['audio']['state'] == 'available' or
                      any(row['state'] == 'available' for row in text_sources))
-        if check:
-            return {'state': 'ready' if has_input else 'no_sources', 'date': day,
-                    'pipelineState': current['state'], 'alreadyPublished': bool(same_input),
-                    'cli': cli}
         unreadable = list(dict.fromkeys(
             row['path'] for row in (sources['audio'], *text_sources)
             if row.get('state') == 'unreadable' and row.get('path')
         ))
+        if unreadable:
+            def readable(row):
+                return {'state': 'missing'} if row.get('state') == 'unreadable' else row
+
+            available_sources = {
+                **sources,
+                **{key: readable(sources[key]) for key in ('audio', 'dailySummary', 'workLedger', 'workLog')},
+                'events': [readable(row) for row in sources['events']],
+            }
+            if fod_daily_flow.is_quiet_only(available_sources):
+                has_input = False
+        if check:
+            state = 'ready' if has_input else 'sources_unreadable' if unreadable else 'no_sources'
+            return {'state': state, 'date': day, 'pipelineState': current['state'],
+                    'alreadyPublished': bool(same_input), 'cli': cli}
         quiet_candidate = ensure_daily and fod_daily_flow.is_quiet_only(sources, ledger_step=ledger_step)
         repair = False
         if same_input:
@@ -680,6 +691,8 @@ def _deliver(pipeline, day, work_log, *, trigger, cli, check=False, ensure_daily
             emit_step('done', '空日巡检完成', '已完成空日自动巡检留痕与 FOD 简报发布')
             return record('published', engine='fod-daily-flow', **verified)
         if not has_input and current['state'] == 'idle':
+            if unreadable:
+                raise ValueError('当日来源无法读取，暂无可用资料，不能判定为空日')
             emit_step('done', '无可用输入', '当日无录音与文字来源')
             return record('no_sources')
         engine = cli

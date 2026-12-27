@@ -29,6 +29,37 @@ def verified(pipeline, day):
         return daily_archive.statuses(pipeline, {day: bundle})[day]['state'] == 'archived'
 
 
+def preflight(pipeline, day, *, check_sources=None):
+    """Decide whether a workbench-managed desktop run should reuse or recheck."""
+    if check_sources is None:
+        from soundlog_daily_runner import check_work_log
+        check_sources = check_work_log
+    if busy(local(pipeline.home, 'daily-delivery.lock')) or busy(local(pipeline.home, 'pipeline.lock')):
+        return {'date': day, 'state': 'busy'}
+    summary = check_sources(pipeline, day)
+    sources = summary['sources']
+    comparable = summary['analysisMode'] in ('published', 'reused')
+    unchanged = comparable and all(sources.get(kind, {}).get('changed') is False
+                                   for kind in ('audio', 'workLedger', 'workLog'))
+    if not verified(pipeline, day):
+        state = 'pending'
+    elif unchanged:
+        state = 'reusable'
+    else:
+        state = 'recheck'
+    return {'date': day, 'state': state, 'sources': sources,
+            'archive': summary['archive'], 'analysisMode': summary['analysisMode']}
+
+
+def write_receipt(home, base, state):
+    receipt = {**base, 'state': state, 'checkedAt': queue._now_iso()}
+    if state != 'running':
+        history = local(home, 'workbuddy-runs')
+        history.mkdir(exist_ok=True, mode=0o700)
+        write_json(local(history, base['date'] + '.json'), receipt)
+    write_json(local(home, 'workbuddy-app.json'), receipt)
+
+
 def hold(pipeline, day):
     pipeline.check_location()
     if pipeline.notes is None:
@@ -47,20 +78,20 @@ def hold(pipeline, day):
             deadline = datetime.now(queue.TIMEZONE) + timedelta(seconds=6900)
             info = dict(date=day, ticket=ticket, pid=os.getpid(), phase='app',
                         expires=deadline.isoformat(), startedAt=queue._now_iso(), snapshot=False)
-            receipt = local(pipeline.home, 'workbuddy-app.json')
-            base = dict(date=day, trigger='scheduled', engine='workbuddy-app', pid=os.getpid())
+            base = dict(date=day, engine='workbuddy-app', pid=os.getpid(),
+                        startedAt=info['startedAt'])
             write_json(marker, info)
             try:
-                write_json(receipt, dict(base, state='running', checkedAt=queue._now_iso()))
+                write_receipt(pipeline.home, base, 'running')
                 print(json.dumps(info), flush=True)
                 sys.stdout.close()
                 while datetime.now(queue.TIMEZONE) < deadline:
                     if signal.is_file():
                         outcome = json.loads(signal.read_text())['outcome']
-                        write_json(receipt, dict(base, state=outcome, checkedAt=queue._now_iso()))
+                        write_receipt(pipeline.home, base, outcome)
                         return
                     time.sleep(0.5)
-                write_json(receipt, dict(base, state='interrupted', checkedAt=queue._now_iso()))
+                write_receipt(pipeline.home, base, 'interrupted')
             finally:
                 if marker.is_file() and json.loads(marker.read_text()).get('ticket') == ticket:
                     marker.unlink()
@@ -114,7 +145,7 @@ def finish(pipeline, day, ticket, outcome):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['begin', 'finish', 'hold'])
+    parser.add_argument('action', choices=['preflight', 'begin', 'finish', 'hold'])
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--notes', type=Path)
     parser.add_argument('--date', required=True)
@@ -123,11 +154,13 @@ def main():
     args = parser.parse_args()
     try:
         day = queue._validate_date(args.date)
-        pipeline = Pipeline(args.root, args.notes)
+        pipeline = Pipeline(args.root, args.notes, read_only=args.action == 'preflight')
         if args.action == 'hold':
             hold(pipeline, day)
             return
-        if args.action == 'begin':
+        if args.action == 'preflight':
+            result = preflight(pipeline, day)
+        elif args.action == 'begin':
             result = begin(pipeline, day)
         elif args.outcome:
             result = finish(pipeline, day, args.ticket, args.outcome)

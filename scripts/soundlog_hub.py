@@ -14,6 +14,7 @@ import fod_overview
 import fod_devices
 import fod_backup
 import fod_search
+import fod_answer
 import fod_scope
 import fod_memory_settings
 import fod_daily_queue
@@ -308,6 +309,8 @@ def handler(root,token):
       finally:
        if scan:scan_lock.release()
       return
+     if path==prefix+'/api/fod/work-models':
+      self.reply(200,{'models':fod_answer.installed_models()});return
      if path==prefix+'/api/fod/tasks':
       data=fod_overview.tasks(pipeline)
       data["yesterday"]=fod_overview.yesterday_status(pipeline)
@@ -600,6 +603,25 @@ def handler(root,token):
     return
    # This read-only POST keeps queries out of URLs. Each source checks
    # its own location. All writing endpoints still require check_location.
+   if path==prefix+'/api/fod/work-answer':
+    acquired=False
+    try:
+     length=int(self.headers.get('Content-Length','0'))
+     if self.headers.get_content_type()!='application/json' or not 0<length<=4096:
+      raise ValueError()
+     payload=json.loads(self.rfile.read(length))
+     if isinstance(payload,dict) and payload.get('model'):
+      acquired=memory_answer_lock.acquire(blocking=False)
+      if not acquired:
+       self.reply(409,{'error':'本机模型正在整理，请稍后重试。'});return
+     result,files=fod_answer.answer(pipeline,payload)
+     if files:result['watch']=scope_editor.issue('watch',files)
+     self.reply(200,result)
+    except fod_overview.ERRORS:
+     self.reply(400,{'error':'问题无效或工作范围已变化，请重新核对。'})
+    finally:
+     if acquired:memory_answer_lock.release()
+    return
    if urlsplit(self.path).path==prefix+'/api/fod/work-search':
     try:
      length=int(self.headers.get('Content-Length','0'))

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from soundlog_daily_record import BEGIN, END, prepare, work_section
-from soundlog_memory.basic_memory_daily import sync_sources
+from soundlog_memory.basic_memory_daily import read_sources, sync_sources
 from soundlog_memory.historical_context import search, save_search, validate_checks
 from soundlog_memory.scenes import digest_bytes
 from soundlog_memory.store import write_json
@@ -87,4 +87,8 @@ class DailyRecordTests(unittest.TestCase):
             self.assertEqual(updated['audio']['utterances'], 1)
             latest.write_text(latest.read_text().replace('new', 'tampered'))
             with self.assertRaisesRegex(ValueError, '哈希'):
-                prepare(notes, root / 'work', day)
+                read_sources(notes, day)
+            blocked = prepare(notes, root / 'work', day)
+            self.assertEqual(blocked['audio']['state'], 'unreadable')
+            self.assertNotIn('fingerprint', blocked['audio'])
+            self.assertEqual(blocked['dailySummary']['content'], initial['dailySummary']['content'])

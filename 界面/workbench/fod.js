@@ -447,7 +447,9 @@ window.fod = (() => {
       for(const row of data.history||[]){
         const trigger={manual:'手动',scheduled:'定时',retry:'重试'}[row.trigger];
         statusCard(publicationHistory,row.date+' · '+taskStates[row.state],
-          [trigger,row.time?shortTime(row.time):'',row.reason].filter(Boolean).join(' · '));
+          [row.kind==='workbuddy'?'WorkBuddy App':'FOD',trigger,
+           row.startedAt?'开始 '+shortTime(row.startedAt):'',
+           row.time?'回执 '+shortTime(row.time):'',row.reason].filter(Boolean).join(' · '));
       }
       const yesterday=data.yesterday;
       if(yesterday){
@@ -689,6 +691,18 @@ window.fod = (() => {
   }
 
   const queryInput=byId('fod-query'), matches=byId('fod-matches');
+  const answerResult=byId('fod-answer-result'), question=byId('fod-question'), modelSelect=byId('fod-answer-model');
+  const answerButton=byId('fod-answer-run');
+  byId('fod-answer-tools').ontoggle=async event=>{
+    if(!event.target.open)return;
+    const previous=modelSelect.value;
+    try{
+      const result=await api('/work-models');
+      modelSelect.replaceChildren(new Option('资料对照',''));
+      for(const model of result.models)modelSelect.add(new Option(model,model));
+      if(result.models.includes(previous))modelSelect.value=previous;
+    }catch{modelSelect.replaceChildren(new Option('资料对照',''));}
+  };
   const moduleChoices=[...document.querySelectorAll('#fod-search input[name=module]')];
   let queryNumber=0;
   for(const choice of moduleChoices){
@@ -697,14 +711,72 @@ window.fod = (() => {
   const searchStates={ready:'已查授权范围',unapproved:'尚未确认工作片段',offline:'未查，位置不可用',
     partial:'部分片段失效或超出读取上限，未查全',invalid:'工作范围设置损坏，已停查'};
   function clearHits(){
-    queryNumber++;stopClips();activeRevision='';watch='';matches.replaceChildren();
+    queryNumber++;stopClips();activeRevision='';watch='';matches.replaceChildren();answerResult.replaceChildren();
   }
   function resetSearch() {
     clearHits();
     queryInput.value='';
+    question.value='';
+    modelSelect.value='';
   }
   settingsDialog.addEventListener('close',()=>invalidate());
   queryInput.oninput=clearHits;
+  question.oninput=clearHits;
+  modelSelect.onchange=clearHits;
+  answerButton.onclick=async()=>{
+    const query=queryInput.value.trim();
+    const modules=moduleChoices.filter(choice=>choice.checked).map(choice=>choice.value);
+    if(!query||!modules.length){
+      answerResult.textContent='请填写检索关键词并选择来源。';
+      return;
+    }
+    clearHits();
+    const id=queryNumber;
+    answerButton.disabled=true;
+    answerResult.textContent='正在核对工作证据…';
+    try{
+      const result=await api('/work-answer',{query,modules,question:question.value.trim(),model:modelSelect.value});
+      if(id!==queryNumber)return;
+      if(result.revision&&!await confirmVersion(result.revision,result.watch))throw Error();
+      if(id!==queryNumber)return;
+      activeRevision=result.revision;watch=result.watch||'';
+      answerResult.replaceChildren();
+      const mode=result.mode==='model'?'本机模型整理':result.modelState==='unavailable'?'本机模型不可用，已显示资料对照':
+        result.modelState==='insufficient'?'模型未形成有据结论，已显示资料对照':'资料对照';
+      const metrics=result.metrics;
+      const tokens=metrics.inputTokens===null||metrics.outputTokens===null?'': ' · 输入 '+metrics.inputTokens+' Token · 输出 '+metrics.outputTokens+' Token';
+      line(answerResult,'small',mode+' · '+(metrics.elapsedMs/1000).toFixed(2)+' 秒 · 模型调用 '+metrics.modelCalls+' 次'+tokens);
+      const coverage=result.coverage.map(row=>moduleNames[row.module]+' '+searchStates[row.state]+'，'+row.matched+' 条'
+        +(row.merged?'，'+row.merged+' 条附在录音证据下':'')+(row.limited?'，只取部分':''));
+      line(answerResult,'p',coverage.join(' · '));
+      if(!result.sources.length)line(answerResult,'p','当前没有符合条件的工作证据。可缩短关键词或检查工作范围。');
+      const byIdNumber=new Map(result.sources.map(source=>[source.id,source]));
+      for(const section of result.sections){
+        const label={difference:'分歧',unknown:'待核实'}[section.kind];
+        const node=line(answerResult,'section','');
+        line(node,'p',(label?label+' · ':'')+section.text);
+        for(const number of section.sourceIds){
+          const item=byIdNumber.get(number);
+          const detail=line(node,'details','');
+          line(detail,'summary','['+number+'] '+citation(item.ref));
+          line(detail,'p',item.text);
+          for(const related of item.related||[])line(detail,'p',citation(related.ref)+' · '+related.text);
+          detail.ontoggle=async()=>{
+            if(!detail.open){stopClips();return;}
+            try{
+              const current=await scopeApi('open',{key:item.key,revision:result.revision});
+              if(current.text!==item.text||!await confirmVersion(result.revision,result.watch))throw Error();
+            }catch{if(id===queryNumber)invalidate('片段已失效，请重新检索。');}
+          };
+          if(item.ref.audio)action(detail,'回听这一段',()=>playHit(detail,item.key,result.revision,id));
+        }
+      }
+    }catch{
+      if(id===queryNumber)answerResult.textContent='无法生成回答，请重新核对工作范围和关键词。';
+    }finally{
+      answerButton.disabled=false;
+    }
+  };
   byId('fod-search').onsubmit=async event=>{
     event.preventDefault();
     const query=queryInput.value.trim();

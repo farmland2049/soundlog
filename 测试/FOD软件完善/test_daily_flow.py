@@ -223,6 +223,18 @@ class DailyFlowTests(unittest.TestCase):
         self.assertEqual(sources['audio']['state'], 'unreadable')
         self.assertEqual(sources['workLedger']['state'], 'available')
 
+    def test_unreadable_only_is_never_recorded_as_empty(self):
+        path = self.p.notes/'soundlog/sources'/f'{self.empty_day}.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{corrupt', encoding='utf-8')
+        check = daily.deliver(self.p, self.empty_day, self.log.parent, trigger='manual', check=True)
+        self.assertEqual(check['state'], 'sources_unreadable')
+        with self.assertRaisesRegex(ValueError, '不能判定为空日'):
+            daily.deliver(self.p, self.empty_day, self.log.parent, trigger='manual', ensure_daily=True)
+        receipt = json.loads((self.p.home/'daily-runs'/f'{self.empty_day}.json').read_text())
+        self.assertEqual(receipt['state'], 'failed')
+        self.assertEqual(receipt['unreadableSources'], [str(path)])
+
     def test_quiet_day_preserves_orphaned_stale_task_links(self):
         features_home = self.p.root / '记忆库/运行/产品功能'
         stale_links = [{'id': 'lnk-1', 'relation': 'same_task', 'from': 'fact-missing-1', 'to': 'fact-missing-2',

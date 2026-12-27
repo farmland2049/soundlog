@@ -310,6 +310,17 @@
   <label for="fod-query">关键词</label>
   <div class="fod-inline-actions"><input type="search" id="fod-query" autocomplete="off" maxlength="80" required><button class="start-run" type="submit">检索</button></div>
   <div id="fod-matches" role="status"></div>
+  <details id="fod-answer-tools">
+   <summary>带出处的综合问答</summary>
+   <p>沿用上方关键词和来源。问题与工作证据仅传给所选本机模型。</p>
+   <label for="fod-question">想核对的问题</label>
+   <textarea id="fod-question" maxlength="400" rows="2"></textarea>
+   <div class="fod-inline-actions">
+    <label>回答方式 <select id="fod-answer-model"><option value="">资料对照</option></select></label>
+    <button type="button" id="fod-answer-run" class="history-open">生成带出处的回答</button>
+   </div>
+   <div id="fod-answer-result" role="status"></div>
+  </details>
  </form>
 </section>
 <section id="fod-setting-daily" role="tabpanel" aria-labelledby="fod-tab-daily">

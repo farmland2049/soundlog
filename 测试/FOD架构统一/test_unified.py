@@ -18,6 +18,7 @@ from test_followup import seed, approve, WORD, DAY
 import fod_daily_flow as flow
 import fod_daily_queue as queue
 import fod_overview as overview
+from soundlog_memory.store import write_json
 import fod_search
 import fod_storage as st
 from soundlog_memory import audio_access, garmin_health
@@ -192,6 +193,7 @@ with store.connect() as conn:
             import soundlog_daily_runner
             progress = soundlog_daily_runner.live_progress(self.p)
             self.assertEqual(progress['engine'], 'WorkBuddy App')
+            self.assertIsNone(progress['trigger'])
             self.assertNotIn(ticket, json.dumps(progress))
             with self.assertRaises(RuntimeError):
                 queue.stop_current(self.p)
@@ -209,7 +211,47 @@ with store.connect() as conn:
             if overview.busy(self.p.home / 'daily-delivery.lock'):
                 call('finish', '--ticket', ticket, '--outcome', 'failed')
         self.assertEqual(overview.workbuddy_task(self.p)['state'], 'success')
+        per_day = json.loads((self.p.home/'workbuddy-runs'/f'{day}.json').read_text())
+        self.assertEqual((per_day['date'], per_day['state']), (day, 'published'))
+        self.assertIn('startedAt', per_day)
+        self.assertNotIn('trigger', per_day)
+        self.assertNotIn(ticket, json.dumps(per_day))
         self.assertFalse(overview.busy(self.p.home / 'daily-delivery.lock'))
+
+    def test_daily_workbuddy_history_survives_newer_receipt(self):
+        import fod_app_publish
+        home = self.p.home
+        base = dict(date=DAY, pid=999, trigger='scheduled', engine='workbuddy-app',
+                    startedAt='2026-11-28T10:00:00+08:00')
+        fod_app_publish.write_receipt(home,base,'published')
+        fod_app_publish.write_receipt(home,dict(base,date='2026-11-28'),'failed')
+        write_json(home/'daily-runs'/f'{DAY}.json',dict(date=DAY,state='published',trigger='manual'))
+        self.assertEqual(overview.workbuddy_task(self.p)['state'],'failed')
+        self.assertEqual(overview.workbuddy_task(self.p,DAY)['state'],'success')
+        rows = [row for row in overview.delivery_history(self.p) if row['date']==DAY]
+        self.assertEqual({row['kind'] for row in rows},{'workbuddy','daily'})
+        work = next(row for row in rows if row['kind']=='workbuddy')
+        self.assertNotIn('pid',work)
+        self.assertNotIn('trigger',work)
+        self.assertEqual(work['startedAt'],base['startedAt'])
+        write_json(home/'workbuddy-runs'/f'{DAY}.json',dict(base,date='2026-11-25',state='published'))
+        self.assertEqual(overview.workbuddy_task(self.p,DAY)['state'],'invalid')
+        self.assertEqual([row['kind'] for row in overview.delivery_history(self.p) if row['date']==DAY],['daily'])
+
+    def test_workbuddy_preflight_requires_same_sources_for_reuse(self):
+        import fod_app_publish
+        changes = {key:{'now':'available','changed':False} for key in ('audio','workLedger','workLog')}
+        check = lambda pipeline, day: {'sources':changes,'archive':'synced','analysisMode':'published'}
+        with patch.object(fod_app_publish, 'verified', return_value=True):
+            self.assertEqual(fod_app_publish.preflight(self.p, DAY, check_sources=check)['state'], 'reusable')
+            changes['workLog'] = {'now':'unreadable','error':{'reason':'permission','errno':1}}
+            result = fod_app_publish.preflight(self.p, DAY, check_sources=check)
+            self.assertEqual(result['state'], 'recheck')
+            self.assertEqual(result['sources']['workLog']['error']['errno'], 1)
+        with patch.object(fod_app_publish, 'verified', return_value=False):
+            self.assertEqual(fod_app_publish.preflight(self.p, DAY, check_sources=check)['state'], 'pending')
+        with patch.object(fod_app_publish, 'busy', return_value=True):
+            self.assertEqual(fod_app_publish.preflight(self.p, DAY, check_sources=check)['state'], 'busy')
 
     def test_garmin_task(self):
         path = garmin_health.database(self.p.notes).with_name('schedule.log')

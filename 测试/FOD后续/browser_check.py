@@ -39,6 +39,11 @@ def run(report):
         pipeline, memory, farm, ledger, _, selections = seed(root)
         (pipeline.home/'workbuddy-app.json').write_text(json.dumps({
             'state':'failed', 'date':'2026-11-27', 'checkedAt':'2026-11-28T10:04:00+08:00'}))
+        archive = pipeline.home/'workbuddy-runs'
+        archive.mkdir()
+        (archive/'2026-11-26.json').write_text(json.dumps({
+            'state':'published','date':'2026-11-26','checkedAt':'2026-11-27T10:04:00+08:00',
+            'startedAt':'2026-11-27T10:00:00+08:00','pid':17}))
         for label, token in [('私人',PRIVATE), ('未分类',UNKNOWN)]:
             result = search_utterance_queries(pipeline.audio_archive,[token])
             control = [result[0]['totalMatches'],ledger.read_text().count(token),
@@ -59,9 +64,17 @@ def run(report):
                                     capture_output=True,text=True,input=answers,timeout=10)
             return result.returncode, result.stdout
 
+        def model_reply(model, question, sources, usage):
+            assert model == 'test-local' and len(sources) == 3
+            assert PRIVATE not in str(sources) and UNKNOWN not in str(sources)
+            usage.update(modelCalls=1, inputTokens=81, outputTokens=22)
+            return [{'kind':'difference','text':'样例原话和日结对制动的记载有分歧。','sourceIds':[1,2]}]
+
         def browser(mode):
             job = subprocess.CompletedProcess(['launchctl'],113,stdout='',stderr='Could not find service "local.soundlog.daily-delivery"')
-            with patch('soundlog_daily_runner._job') as mock, patch('soundlog_daily_runner._agent_config',return_value=None):
+            with patch('soundlog_daily_runner._job') as mock, patch('soundlog_daily_runner._agent_config',return_value=None), \
+                 patch('fod_answer.installed_models',return_value=['test-local']), \
+                 patch('fod_answer.generate',side_effect=model_reply):
                 if mode=='broken':
                     mock.return_value.returncode = 1
                 else:
