@@ -121,14 +121,16 @@ def exercise(root, module, binary_source, front=False):
     view = 'web'
     script = None
     if module == st.SOUND:
-        source = ROOT/'界面/应用/Soundlog.swift'
-        app = home/'界面/应用/Probe.app'
-        shutil.copytree(ROOT/'scripts',home/'scripts',ignore=shutil.ignore_patterns('__pycache__'))
-        shutil.copytree(ROOT/'界面/workbench',home/'界面/workbench')
-        script = home/'scripts/soundlog_hub.py'
+        host = home / 'FOD'
+        sys.path.insert(0, str(ROOT.parent/'FOD'))
+        from stage import stage_pair
+        stage_pair(ROOT, home, host)
+        source = ROOT.parent/'FOD/界面/应用/FarmOneDay.swift'
+        app = host/'界面/应用/Probe.app'
+        script = host/'scripts/fod_hub.py'
         if front:
             check = ("window.fod && document.body.classList.contains('fod-desktop') && dataLoaded && "
-                     "document.querySelector('#fod-tab-scope') && document.querySelector('#backup-details') && "
+                     "document.querySelector('#fod-cards') && document.querySelector('#fod-tab-scope') && document.querySelector('#backup-details') && "
                      "('EXPECTED' === '' || ['2026-12-01','2026-12-02'].every(d=>data.pendingAudioDates?.includes(d)))")
         else:
             check = ("location.pathname.endsWith('/debug/') && document.querySelector('#main h1') && "

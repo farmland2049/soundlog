@@ -1,4 +1,5 @@
 """Read-only identity checks and verified playback for registered offline recordings."""
+import fcntl
 import hashlib
 import json
 import os
@@ -150,3 +151,16 @@ def open_cold(root,row):
             raise
     except ERRORS+(subprocess.SubprocessError,plistlib.InvalidFileException):
         raise ValueError('请接入已登记的原音盘并核对文件') from None
+
+
+def busy(path):
+    # Do not create a lock for the sake of the status screen.
+    try:
+        with path.open('rb') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+    except OSError:
+        pass
+    return False

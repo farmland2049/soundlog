@@ -11,7 +11,10 @@ import shutil
 import tempfile
 
 import fod_storage as st
-from fod_overview import ERRORS, ZONE, busy, local
+from soundlog_memory.cold_media import ERRORS, busy, local
+from zoneinfo import ZoneInfo
+
+ZONE = ZoneInfo("Asia/Shanghai")
 from soundlog_memory import audio_archive, cold_media, windows
 from soundlog_memory.pipeline import AUDIO
 

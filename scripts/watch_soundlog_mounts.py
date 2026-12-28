@@ -23,7 +23,9 @@ def monitor(root):
     runtime.mkdir(parents=True, exist_ok=True)
     def wake(mounted):
         bundle_folder = root/'界面/应用'
-        fod = bundle_folder/'Farm One Day.app'
+        fod = root.parent/'FOD/界面/应用/Farm One Day.app'
+        if not fod.exists():
+            fod = bundle_folder/'Farm One Day.app'
         app = fod if (fod/'Contents/MacOS/FarmOneDay').is_file() else bundle_folder/'Soundlog.app'
         name = secrets.token_hex(16)
         request = runtime/'mount-wakes'/f'{name}.json'
@@ -59,7 +61,7 @@ def monitor(root):
 
 def install(root):
     bundle_folder = root/'界面/应用'
-    if not any((bundle_folder / name).is_file() for name in (
+    if not (root.parent/'FOD/界面/应用/Farm One Day.app/Contents/MacOS/FarmOneDay').is_file() and not any((bundle_folder / name).is_file() for name in (
         'Farm One Day.app/Contents/MacOS/FarmOneDay', 'Soundlog.app/Contents/MacOS/Soundlog'
     )):
         raise RuntimeError('请先构建 Farm One Day.app')

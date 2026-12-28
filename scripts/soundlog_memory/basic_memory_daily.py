@@ -1,4 +1,4 @@
-"""Canonical daily evidence and published reading notes in Basic Memory."""
+"""Daily recording evidence and optional synchronization to FarmersMemory."""
 import hashlib
 import os
 import re
@@ -9,6 +9,19 @@ from .scenes import digest_bytes
 from .store import atomic, write_json
 
 NOTES_PATH = Path('05-日常工具/farmersmemory/笔记')
+
+
+def memory_root(root):
+    # Recording capture still works if the optional host isn't installed.
+    from importlib.util import find_spec
+    if find_spec('soundlog_memory.fod_projects') is None:
+        return Path(root).resolve().parent.parent / NOTES_PATH.parent
+    from .fod_projects import programs
+    try:
+        return programs(root)['farmersmemory']
+    except (OSError, ValueError, KeyError, TypeError):
+        # Never guess a different write destination after a configuration error.
+        return None
 
 
 def notes_root(root, configured=None):
@@ -24,8 +37,9 @@ def notes_root(root, configured=None):
             return selected(MEMORY, Path(root))/'笔记'
         except (ValueError, OSError, KeyError):
             return None
-    from .fod_projects import programs
-    memory = programs(root)['farmersmemory']
+    memory = memory_root(root)
+    if memory is None:
+        return None
     notes = memory / '笔记'
     if notes.is_dir():
         return notes
@@ -94,51 +108,3 @@ def read_sources(notes, day):
     if record['date'] != day or record['schemaVersion'] != 1 or digest(payload) != record['fingerprint']:
         raise ValueError(f'{day} Basic Memory 录音素材哈希或日期不符')
     return path, record
-
-
-def publish_note(notes, delivery, bundle, day, categories):
-    from .workbench_view import artifact
-
-    review = artifact(delivery, f'{bundle}/{day}/daily-review.json')
-    if review.get('mode') != 'agent_overview':
-        return None
-    folder = delivery / bundle / day
-    lines = [f'# {day} 每日经历', '', '## 每日复盘', '', review['overview'].strip(), '',
-             '## 经历时间线', '']
-    timeline = artifact(delivery, f'{bundle}/{day}/timeline.json')
-    for item in timeline['rows']:
-        evidence = '、'.join(f'`{value}`' for value in item['evidenceIds'])
-        lines.append(f"- {item['recordedStart'][11:16]} · {item['summary']}（{evidence}）")
-    for key, title in categories.items():
-        body = artifact(delivery, f'{bundle}/{day}/{key}.md').split('\n', 2)[2]
-        if key == 'journal' and '## 录音记录\n' in body:
-            body = body.split('## 录音记录\n', 1)[1]
-        body = re.sub(r'^## (\d{4}-)', r'### \1', body, flags=re.M)
-        body = re.sub(r'\[原文定位\]\(sources\.md#([^)]*)\)',
-                      lambda match: f'[录音来源](../sources/{day}.json) · `{match[1]}`',
-                      body)
-        lines.extend(['', '## ' + title, '', body.strip()])
-    lines.extend(['', f"[Soundlog 原文与交付索引]({(folder / 'README.md').as_uri()})", ''])
-    content = '\n'.join(lines)
-    signature = hashlib.sha256(content.encode()).hexdigest()
-    rendered = (f'---\ntitle: "{day} 每日经历"\ntype: soundlog_daily_record\n'
-                f'permalink: soundlog/daily/{day}\n---\n\n'
-                f'<!-- soundlog:daily:{signature} -->\n' + content)
-    path = note_path(notes, 'daily', day, '.md')
-    if path.exists():
-        old = path.read_text(encoding='utf-8')
-        if old == rendered:
-            return path
-        if old.startswith('---\n'):
-            _, boundary, old = old[4:].partition('\n---\n')
-            if not boundary:
-                raise ValueError(f'{day} 每日正文元数据不完整')
-            old = old.lstrip('\n')
-        header, _, body = old.partition('\n')
-        normalized = body.rstrip('\n') + '\n'
-        if header != f'<!-- soundlog:daily:{hashlib.sha256(normalized.encode()).hexdigest()} -->':
-            raise ValueError(f'{day} 每日正文已有人工维护内容')
-    atomic(path, rendered)
-    if path.read_text(encoding='utf-8') != rendered:
-        raise ValueError(f'{day} Basic Memory 每日正文读回失败')
-    return path

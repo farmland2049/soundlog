@@ -1,8 +1,8 @@
-# soundlog: 本地随身录音 AI 智能分析与记忆系统
+# Soundlog 录音采集、处理与分析
 
-> **核心使命**：构建一套**完全本地离线、隐私安全、硬件无关的音频智能系统**，让日常使用的**普通录音笔**（或任意录音设备）直接拥有并超越当前市面热门 AI 录音/记录/记忆设备（如 Plaud Note、Limitless Pendant、OMI）的核心智能能力。
+Soundlog 接收录音笔和语音备忘录，处理转写、环境声、说话人分离、时间对齐、回听、证据核查和按日录音归档。原音和逐句时间轴保留。录音处理可独立运行。
 
-**打开工作台：双击 [Farm One Day.app](界面/应用/Farm%20One%20Day.app)**。默认打开每日简报。工作日志从记忆库找线索并回查可读原件，按所选日期自动补写。月度日志直接编辑坚果云 Markdown，工作日志页面可打开 Obsidian「工作管理」库。兼容入口为[启动Soundlog.command](启动Soundlog.command)，用法见[工作台说明](界面/README.md#farm-one-day)。
+**桌面入口**为 [Farm One Day.app](../FOD/界面/应用/Farm%20One%20Day.app)。在「设置 → Soundlog」管理录音来源和处理。综合简报、日结协调、工作日志、日历、知识检索和卡片由 [FOD](../FOD/README.md) 维护，使用方法见[工作台说明](../FOD/界面/FarmOneDay使用说明.md)。本目录旧入口转到 FOD，程序只有一份。
 
 **开始处理：** 在工作台「设置 → Soundlog」点「开始处理录音」，或运行 `python3 scripts/soundlog_pipeline.py start`。入口完成本机转写、环境声分类、说话人分离、原文对齐及按天归档。
 
