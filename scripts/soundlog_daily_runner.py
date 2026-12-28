@@ -969,7 +969,14 @@ def schedule_view(pipeline):
         queue = fod_daily_queue.queue_view(pipeline)
     except Exception:
         queue = {'paused': False, 'running': running, 'activeItem': None, 'pending': [], 'pendingCount': 0, 'history': [], 'pipelineStuck': None}
-    return {'logPathMismatch': log_mismatches(config, pipeline.home/'daily-runs/launchd.log'),
+    selected = _configured_cli(config)
+    reason = None
+    if pipeline.notes is None or not pipeline.notes.is_dir():
+        reason = '记忆库目录不可用，请恢复连接后发布。'
+    elif not agent_runner._executable(selected, search_path=agent_runner.background_path()):
+        reason = f'本机找不到 {agent_runner.PUBLISH_AGENTS[selected]}，请在设置中选择可用的发布 CLI。'
+    return {'manualPublishing': {'available': reason is None, 'reason': reason},
+            'logPathMismatch': log_mismatches(config, pipeline.home/'daily-runs/launchd.log'),
             'sourceChanges': changes, 'schedulerIssue': issue,
             'enabled': None if issue else config is not None and job.returncode == 0, 'time': _clock(config),
             'cli': _configured_cli(config),

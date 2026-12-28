@@ -10,6 +10,55 @@ function check(name, ok, observed){
   checks.push({width,name,passed:Boolean(ok),observed});
   if(!ok)throw new Error(name);
 }
+async function checkMonitorScrolling(page){
+  const actions=page.locator('#daily-publish-actions');
+  const dates=page.locator('#daily-multi-dates');
+  const log=page.locator('#fod-pm-log');
+  await page.locator('#daily-batch-details summary').click();
+  await dates.evaluate(node=>{
+    for(let i=0;i<24;i++)node.append(Object.assign(document.createElement('span'),{textContent:'模拟批量日期 '+i}));
+  });
+  await log.evaluate(node=>{
+    for(let i=0;i<24;i++)node.append(Object.assign(document.createElement('div'),{textContent:'模拟发布日志 '+i}));
+    node.scrollTop=0;
+  });
+  const mainTop=()=>page.evaluate(()=>window.scrollY);
+  const top=target=>target.evaluate(node=>node.scrollTop);
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const wheel=async(target,delta)=>{
+    await target.hover();
+    await page.mouse.wheel(0,delta);
+    await settle();
+  };
+  const initialMain=await mainTop();
+  await wheel(page.locator('.fod-pm-title'),180);
+  check('悬浮监控标题处滚动不传给主页面',await mainTop()===initialMain);
+  await wheel(log,140);
+  check('滚轮在日志内只移动日志',await top(log)>0&&await mainTop()===initialMain);
+  await log.evaluate(node=>node.scrollTop=node.scrollHeight);
+  await wheel(log,250);
+  check('日志滚到底后主页面保持原位置',await mainTop()===initialMain);
+  await dates.scrollIntoViewIfNeeded();
+  const initialActions=await top(actions);
+  const initialDates=await top(dates);
+  await wheel(dates,100);
+  check('批量日期滚动独立于操作区和主页面',await top(dates)>initialDates&&await top(actions)===initialActions&&await mainTop()===initialMain);
+  await dates.evaluate(node=>node.scrollTop=node.scrollHeight);
+  await wheel(dates,250);
+  check('批量日期滑到底也不带动外层',await top(actions)===initialActions&&await mainTop()===initialMain);
+  const endOfDates=await top(dates);
+  await dates.press('PageDown');
+  await settle();
+  check('键盘在批量日期底部翻页也不会带动外层',await top(dates)===endOfDates&&await top(actions)===initialActions&&await mainTop()===initialMain);
+  await dates.press('PageUp');
+  await settle();
+  check('键盘在有焦点的批量日期内正常翻页',await top(dates)<endOfDates&&await top(actions)===initialActions&&await mainTop()===initialMain);
+  await page.mouse.move(450,310);
+  await page.mouse.wheel(0,180);
+  await settle();
+  check('鼠标移回主页面可继续滚动',await mainTop()>initialMain);
+  await page.locator('#daily-batch-details').evaluate(node=>node.open=false);
+}
 async function test(browser){
   const page=await browser.newPage({viewport:{width,height:800}});
   page.setDefaultTimeout(6000);
@@ -24,10 +73,11 @@ async function test(browser){
   if(width>500)await page.click('#open-settings');
   else await page.evaluate(()=>window.fod.settings('daily'));
   const status=await daily, payload=await status.json();
+  await page.click('#close-settings');
+  await page.click('#fod-publish-pill');
   const select=page.locator('#daily-target-date');
   if(mode==='broken'){
     check('无效模拟输出已降级',status.status()===200&&payload.schedulerIssue==='invalid'&&payload.enabled===null);
-    await page.locator('#daily-retry').waitFor();
     await select.selectOption(day);
     check('原错误情形现在可选日',await select.inputValue()===day,await select.inputValue());
     await page.close();
@@ -60,10 +110,18 @@ async function test(browser){
   };
   if(mode==='normal'){
     step='检查按日核对';
-    await page.click('#daily-check-log');
-    await page.waitForFunction(()=>document.querySelector('#daily-log-result').innerText.includes('有本机归档'));
+    await page.waitForFunction(d=>{
+      const text=document.querySelector('#daily-log-result').innerText;
+      return text.includes(d)&&text.includes('发布时会自动取材');
+    },day);
     const text=await page.innerText('#daily-log-result');
-    check('按日核对显示三个时点及当天资料',[day,'预检','最近完成的取材','现在','工作日结','工作日志','未同步'].every(x=>text.includes(x)));
+    check('按日核对显示三个时点及当天资料',[day,'发布时会自动取材','录音'].every(x=>text.includes(x)));
+    if(width===1280){
+      step='核对监控、嵌入列表和主页面的滚动边界';
+      await checkMonitorScrolling(page);
+    }
+    await page.click('#fod-pm-close');
+    await page.evaluate(()=>window.fod.settings('overview'));
     step='检查储存和任务';
     await page.click('#fod-tab-overview');
     await page.click('#fod-scan');
@@ -79,6 +137,7 @@ async function test(browser){
     check('昨日状态及六类任务含佳明和桌面发布回执',await page.locator('#fod-tasks .fod-info-row').count()===7 && taskText.includes('昨日简报') &&
       ['佳明 · 每日同步','WorkBuddy App · 简报发布','请查看 WorkBuddy 任务记录','定时触发'].every(x=>taskText.includes(x)));
   }
+  if(mode!=='normal'){await page.click('#fod-pm-close');await page.evaluate(()=>window.fod.settings('search'));}
   await page.click('#fod-tab-search');
   if(mode==='normal'){
     const data=await submit(word,all,[1,1,1],'共同词',['ready','ready','ready']);

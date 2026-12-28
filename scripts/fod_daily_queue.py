@@ -513,12 +513,14 @@ def stop_current(pipeline: Pipeline, *, pause_queue: bool = True) -> dict[str, A
     }
 
 
-def _pop_next_item(pipeline: Pipeline) -> dict[str, Any] | None:
+def _pop_next_item(pipeline: Pipeline, on_empty=None) -> dict[str, Any] | None:
     with _queue_lock(pipeline):
         data = _load_queue_unlocked(pipeline)
         if data.get('paused'):
             data['workerPid'] = None
             _save_queue_atomic(_queue_path(pipeline), data)
+            if on_empty:
+                on_empty()
             return None
         data['workerPid'] = os.getpid()
         for item in data.get('items') or []:
@@ -529,6 +531,8 @@ def _pop_next_item(pipeline: Pipeline) -> dict[str, Any] | None:
                 return dict(item)
         data['workerPid'] = None
         _save_queue_atomic(_queue_path(pipeline), data)
+        if on_empty:
+            on_empty()
         return None
 
 
@@ -571,19 +575,21 @@ def run_worker(pipeline: Pipeline, *, work_log: Path | None = None, cli: str | N
                 while fod_overview.busy(_delivery_lock_path(pipeline)):
                     with _queue_lock(pipeline):
                         if _load_queue_unlocked(pipeline).get('paused'):
+                            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
                             return 0
                     time.sleep(0.5)
-                item = _pop_next_item(pipeline)
+                # Release before allowing a new enqueue to observe the empty queue.
+                item = _pop_next_item(pipeline, lambda: fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN))
                 if item is None:
                     return 0
-                cfg = daily_runner._agent_config(pipeline)
-                resolved_log = work_log or daily_runner._work_log(cfg)
-                resolved_cli = cli or (
-                    daily_runner._configured_cli(cfg)
-                    if getattr(pipeline, 'code', pipeline.root) == ROOT
-                    else daily_runner.DEFAULT_CLI
-                )
                 try:
+                    cfg = daily_runner._agent_config(pipeline)
+                    resolved_log = work_log or daily_runner._work_log(cfg)
+                    resolved_cli = cli or (
+                        daily_runner._configured_cli(cfg)
+                        if getattr(pipeline, 'code', pipeline.root) == ROOT
+                        else daily_runner.DEFAULT_CLI
+                    )
                     res = fod_daily_flow.run_flow(
                         pipeline,
                         item['date'],

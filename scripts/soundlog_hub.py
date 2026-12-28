@@ -761,10 +761,10 @@ def handler(root,token):
        dates=req.get('dates')
        step=req.get('step','all')
        cli=daily_runner._configured_cli(daily_runner._agent_config(pipeline))
-       if not agent_runner._executable(cli):
-        raise ValueError(f'本机找不到 {agent_runner.PUBLISH_AGENTS[cli]} CLI')
+       if not agent_runner._executable(cli,search_path=agent_runner.background_path()):
+        raise ValueError(f'本机找不到 {agent_runner.PUBLISH_AGENTS[cli]} CLI，请检查发布设置。')
        res=fod_daily_queue.enqueue(pipeline,dates,trigger='manual',step=step,start_worker=True)
-       self.reply(202,{**res,'daily':daily_status()});return
+       self.reply(202,res);return
       if action=='stop':
        pause_q=bool(req.get('pauseQueue',True))
        if manual_daily is not None and manual_daily.poll() is None:

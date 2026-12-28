@@ -337,61 +337,14 @@
   <button type="button" id="scan-daily-clis" class="history-open">扫描本机 CLI</button>
  </div>
  <p id="daily-schedule" class="quiet" role="status"></p>
- <p id="daily-changes" class="quiet" hidden>设置已修改，保存后可手动发布。</p>
+ <p id="daily-changes" class="quiet" hidden>有未保存的设置。</p>
  <p id="daily-cli-scan-status" class="quiet" role="status" hidden></p>
  <details id="daily-cli-scan-results" hidden>
   <summary>扫描详情</summary>
   <ul></ul>
  </details>
- <div class="publishing-receipt">
-  <p id="daily-run-status" role="status">正在读取发布状态…</p>
-  <p id="daily-run-details" class="quiet" hidden></p>
-  <div class="fod-queue-actions">
-   <button type="button" id="daily-open-monitor" class="history-open fod-monitor-link">查看实时终端监控</button>
-   <button type="button" id="daily-stop-btn" class="history-open fod-danger-btn" hidden>停止当前发布</button>
-  </div>
- </div>
- <div id="daily-stuck-banner" class="fod-stuck-banner" hidden>
-  <span id="daily-stuck-text"></span>
-  <button type="button" id="daily-reset-pipeline" class="history-open">一键复位管线状态</button>
- </div>
- <button type="button" class="history-open" id="daily-retry" hidden>重新读取设置</button>
- <button type="button" class="history-open" id="daily-check-log">核对当天录音、日结和工作日志</button>
- <p id="daily-log-result" class="quiet" role="status" hidden></p>
  <p id="daily-settings-status" role="status" hidden></p>
- <label class="publishing-clock" for="daily-target-date">手动发布日期 <select id="daily-target-date"><option value="">正在加载可发布日期…</option></select></label>
- <div class="settings-buttons">
-  <button type="button" id="run-daily" class="history-open" disabled>发布昨天成果</button>
-  <button type="submit" class="start-run" disabled>保存发布设置</button>
- </div>
- <div id="daily-queue-box" class="fod-queue-box">
-  <div class="fod-queue-head">
-   <strong>发布排队与多日批量发布</strong>
-   <span id="daily-queue-summary" class="quiet">队列空闲</span>
-  </div>
-  <div class="fod-queue-actions">
-   <button type="button" id="daily-pause-btn" class="history-open">暂停队列</button>
-   <button type="button" id="daily-clear-queue-btn" class="history-open" hidden>清空待执行</button>
-  </div>
-  <div id="daily-queue-pending" class="fod-queue-list"></div>
-  <details id="daily-batch-details" class="fod-memory-add">
-   <summary>多选日期加入发布队列</summary>
-   <div class="fod-queue-actions">
-    <button type="button" id="daily-pick-yesterday" class="history-open">选昨天</button>
-    <button type="button" id="daily-pick-recent3" class="history-open">选近 3 天</button>
-    <button type="button" id="daily-pick-late" class="history-open">选有新增日结</button>
-    <button type="button" id="daily-pick-none" class="history-open">清空勾选</button>
-   </div>
-   <div id="daily-multi-dates" class="fod-multi-dates"></div>
-   <div class="fod-queue-actions">
-    <button type="button" id="daily-enqueue-btn" class="fod-primary-button" disabled>加入发布队列</button>
-   </div>
-  </details>
-  <details id="daily-queue-history-wrap" class="fod-memory-add" hidden>
-   <summary>最近队列记录</summary>
-   <div id="daily-queue-history" class="fod-queue-list"></div>
-  </details>
- </div>
+ <button type="submit" class="start-run" disabled>保存发布设置</button>
 </form>
 </section>
 <section id="fod-setting-soundlog" role="tabpanel" aria-labelledby="fod-tab-soundlog" hidden>
@@ -469,6 +422,50 @@
   </div>
   <select id="fod-pm-job-picker" class="fod-pm-job-picker" aria-label="选择会议梳理任务" hidden></select>
  </div>
+ <div id="daily-publish-actions" class="fod-pm-publish-actions" role="region" aria-label="发布与队列操作" tabindex="0">
+  <div class="fod-queue-actions">
+   <label for="daily-target-date">成果日期 <select id="daily-target-date"><option value="">正在读取日期…</option></select></label>
+   <button type="button" id="run-daily" class="history-open" disabled>发布所选日期</button>
+  </div>
+  <p class="quiet" id="daily-run-status" role="status">正在读取发布状态…</p>
+  <p class="quiet" id="daily-log-result" role="status" hidden></p>
+  <p id="daily-publish-feedback" role="status" hidden></p>
+  <details id="daily-receipt-details" hidden><summary>最近发布回执</summary>
+   <p id="daily-run-details" class="quiet"></p>
+  </details>
+  <div id="daily-stuck-banner" class="fod-stuck-banner" hidden>
+   <span id="daily-stuck-text"></span>
+   <button type="button" id="daily-reset-pipeline" class="history-open">清理中断状态</button>
+  </div>
+ <div id="daily-queue-box" class="fod-queue-box">
+  <div class="fod-queue-head">
+   <strong>发布排队与多日批量发布</strong>
+   <span id="daily-queue-summary" class="quiet">队列空闲</span>
+  </div>
+  <div class="fod-queue-actions">
+   <button type="button" id="daily-pause-btn" class="history-open">暂停队列</button>
+   <button type="button" id="daily-clear-queue-btn" class="history-open" hidden>清空待执行</button>
+  </div>
+  <div id="daily-queue-pending" class="fod-queue-list"></div>
+  <details id="daily-batch-details" class="fod-memory-add">
+   <summary>多选日期加入发布队列</summary>
+   <div class="fod-queue-actions">
+    <button type="button" id="daily-pick-yesterday" class="history-open">选昨天</button>
+    <button type="button" id="daily-pick-recent3" class="history-open">选近 3 天</button>
+    <button type="button" id="daily-pick-late" class="history-open">选有新增日结</button>
+    <button type="button" id="daily-pick-none" class="history-open">清空勾选</button>
+   </div>
+   <div id="daily-multi-dates" class="fod-multi-dates" role="group" aria-label="批量发布日期" tabindex="0"></div>
+   <div class="fod-queue-actions">
+    <button type="button" id="daily-enqueue-btn" class="fod-primary-button" disabled>加入发布队列</button>
+   </div>
+  </details>
+  <details id="daily-queue-history-wrap" class="fod-memory-add" hidden>
+   <summary>最近队列记录</summary>
+   <div id="daily-queue-history" class="fod-queue-list"></div>
+  </details>
+ </div>
+ </div>
  <div class="fod-pm-meta">
   <span id="fod-pm-target">日期：—</span>
   <span id="fod-pm-elapsed">已耗时：—</span>
@@ -482,6 +479,6 @@
   <li data-step="4"><span>4</span><em>归档核验</em></li>
  </ol>
  <div id="fod-pm-current" class="fod-pm-current">等待任务…</div>
- <div id="fod-pm-log" class="fod-pm-log" role="log" aria-live="polite"></div>
+ <div id="fod-pm-log" class="fod-pm-log" role="log" aria-label="实时步骤日志" aria-live="polite" tabindex="0"></div>
 </section>
 </body></html>

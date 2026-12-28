@@ -10,6 +10,7 @@
   .topbar .fod-results-link { margin-left:auto; padding:7px; }
   .topbar:has(.fod-results-link) { flex-wrap:wrap; }
 }
+html:has(> body.embedded), body.embedded { overscroll-behavior:contain; }
 body.embedded .shell { display:block; min-height:100vh; }
 body.embedded .sidebar { position:sticky; top:0; z-index:20; width:auto; height:auto; transform:none; flex-direction:row; align-items:center; padding:8px 16px; border-right:0; border-bottom:1px solid var(--line); overflow-x:auto; }
 body.embedded .workspace { margin-left:0; width:100%; }

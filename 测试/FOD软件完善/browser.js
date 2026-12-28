@@ -46,6 +46,8 @@ async function test(browser){
  await reminder.click();
  await a.waitForFunction(()=>document.querySelector('#daily-log-result').innerText.includes('日结'));
  check('点击后核对同一天',await a.inputValue('#daily-target-date')===day&&(await a.innerText('#daily-log-result')).includes('新增 3 条'));
+ await a.click('#fod-pm-close');
+ await a.evaluate(()=>window.fod.settings('overview'));
  await a.click('#fod-tab-overview');
  await a.waitForFunction(()=>document.querySelector('#fod-imports').innerText.includes('新增 1'));
  check('模型程序失联时不开放重试',!await a.locator('#fod-tasks button').count()&&(await a.innerText('#fod-engine')).includes('不可用'));

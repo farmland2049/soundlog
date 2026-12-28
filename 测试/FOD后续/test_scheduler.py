@@ -67,7 +67,9 @@ class Scheduler(unittest.TestCase):
                 case = name
 
             with patch.object(runner,'_agent_config',return_value=config), patch.object(runner,'_launchctl',side_effect=simulate), \
-                 patch.object(runner,'save_schedule') as save, patch.object(runner,'start_manual') as start:
+                 patch.object(runner,'save_schedule') as save, patch.object(runner,'start_manual') as start, \
+                 patch.object(runner.agent_runner,'_executable',return_value='/synthetic'), \
+                 patch('fod_daily_queue.spawn_worker',return_value=1) as worker:
                 base = soundlog_hub.handler(pipeline.code,'test-fod')
                 class Handler(base):
                     def do_GET(self):
@@ -96,6 +98,7 @@ class Scheduler(unittest.TestCase):
             self.assertEqual(proc.returncode,0)
             self.assertEqual([r['case'] for r in rows],CASES)
             self.assertFalse([r['case'] for r in rows if r['failed'] or not r['passed']])
+            self.assertEqual(worker.call_count, 2)
 
 
 REPORT = None

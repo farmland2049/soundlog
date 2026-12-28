@@ -42,7 +42,7 @@ dialog{width:min(580px,92vw);border:1px solid #dce3d7;border-radius:16px;padding
 #daily-cli { width: 100%; }
 .publishing-cli-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 #daily-cli-scan-results { margin: 8px 0; }
-#daily-cli-scan-results ul { margin: 8px 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; }
+#daily-cli-scan-results ul { margin: 8px 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; overscroll-behavior:contain; }
 #daily-cli-scan-results li { padding: 8px 0; border-bottom: 1px solid #e4e8df; font-size: 13px; }
 #daily-cli-scan-results span { margin-left: 8px; }
 #daily-cli-scan-results code { display: block; margin-top: 3px; font-size: 12px; overflow-wrap: anywhere; }
@@ -104,6 +104,7 @@ aside {
   display:flex;
   flex-direction:column;
   overflow-y:auto;
+  overscroll-behavior-y:contain;
   padding:18px 16px 7px;
   background:#efeee7;
   border-right:1px solid #dcd9ce;
@@ -159,7 +160,7 @@ aside nav { display:grid; gap:10px; margin-top:16px; }
 @media(max-width:850px) {
   aside { position:relative; width:auto; border-right:0; border-bottom:1px solid #dcd9ce; padding:16px 14px 5px; }
   aside + .workspace { margin-left:0; }
-  aside nav { display:flex; gap:12px; margin-top:12px; overflow-x:auto; padding:4px 3px 7px; }
+  aside nav { display:flex; gap:12px; margin-top:12px; overflow-x:auto; overscroll-behavior-x:contain; padding:4px 3px 7px; }
   .nav-group { display:flex; gap:3px; }
   .nav-group + .nav-group { border-left:1px solid #dcd9ce; padding-left:12px; }
   .nav-group h2 { display:none; }
@@ -223,7 +224,8 @@ header { background:#f7f5ef; }
 .local-lookup-panel .lookup-form { padding:0; }
 .local-lookup-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .local-lookup-results { margin-top:16px; }
-.local-lookup-scroll { overflow:auto; max-width:100%; margin:12px 0; }
+.local-lookup-scroll { overflow:auto; overscroll-behavior-x:contain; max-width:100%; margin:12px 0; }
+textarea { overscroll-behavior:contain; }
 .local-lookup-table { border-collapse:collapse; min-width:100%; font-size:13px; }
 .local-lookup-table caption { text-align:left; font-weight:650; margin:0 0 8px; }
 .local-lookup-table th,.local-lookup-table td { border-bottom:1px solid #e2e6df; padding:8px; text-align:left; white-space:nowrap; }

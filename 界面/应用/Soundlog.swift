@@ -107,13 +107,23 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
     var web: WKWebView!
     var loadingWorkbench = false
     var serviceURL: URL?
+    private var serviceProbeRunning = false
+    private var connectionTimer: Timer?
+    private lazy var connectionSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 4
+        config.timeoutIntervalForResource = 5
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.connectionProxyDictionary = [:]
+        return URLSession(configuration: config)
+    }()
     var pendingURL: URL?
     var workbenchPath: String? {
         guard let serviceURL = serviceURL else { return nil }
         return isDebug ? serviceURL.appendingPathComponent("debug", isDirectory: true).path : serviceURL.path
     }
 
-    private func launchSplashHTML() -> String {
+    private func launchSplashHTML(retrying: Bool = false) -> String {
         if isDebug {
             return "<html><body style='margin:0;height:100vh;display:grid;place-items:center;background:#1a2733;color:#b2dcd0;font:16px -apple-system'>正在打开调试后台…</body></html>"
         }
@@ -153,7 +163,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
             <path class="star d2" d="M166 149 L169 157 L177 160 L169 163 L166 171 L163 163 L155 160 L163 157 Z" fill="#f8d884"/>
           </svg>
           <h1>Farm One Day</h1>
-          <p>锄禾一日 · 正在打开每日简报…</p>
+          <p>\(retrying ? "本机后台暂时无法启动，正在自动重试…" : "锄禾一日 · 正在打开每日简报…")</p>
         </div></body></html>
         """
     }
@@ -176,6 +186,33 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         loadWorkbench()
         buildMainMenu()
+        connectionTimer = Timer.scheduledTimer(withTimeInterval: 25, repeats: true) { [weak self] _ in
+            self?.checkWorkbenchConnection()
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        checkWorkbenchConnection()
+    }
+
+    private func checkWorkbenchConnection(onHealthy: (() -> Void)? = nil) {
+        guard window?.isVisible == true, !loadingWorkbench else { return }
+        guard let address = serviceURL else { loadWorkbench(); return }
+        guard !serviceProbeRunning else { return }
+        serviceProbeRunning = true
+        let health = address.appendingPathComponent("api/health")
+        connectionSession.dataTask(with: health) { [weak self] _, response, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.serviceProbeRunning = false
+                guard self.window.isVisible, self.serviceURL == address else { return }
+                if error == nil, (response as? HTTPURLResponse)?.statusCode == 200 {
+                    onHealthy?()
+                } else {
+                    self.loadWorkbench()
+                }
+            }
+        }.resume()
     }
 
     private func buildMainMenu() {
@@ -229,7 +266,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
 
     @objc func refreshWorkbench(_ sender: Any?) {
         window.makeKeyAndOrderFront(nil)
-        web.evaluateJavaScript("window.fod?.refresh ? window.fod.refresh() : location.reload()", completionHandler: nil)
+        checkWorkbenchConnection { [weak self] in
+            self?.web.evaluateJavaScript("window.fod?.refresh ? window.fod.refresh() : location.reload()", completionHandler: nil)
+        }
     }
 
     @objc func toggleSidebar(_ sender: Any?) {
@@ -246,31 +285,41 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
             let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             process.arguments = [root.appendingPathComponent("scripts/launch_soundlog.py").path, "--no-open"]
             process.currentDirectoryURL = root
-            let output = Pipe(); let errors = Pipe(); process.standardOutput = output; process.standardError = errors
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = output
             do {
                 try process.run()
                 let bytes = output.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
-                guard process.terminationStatus == 0, let text = String(data: bytes, encoding: .utf8),
-                      let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                      url.scheme == "http", url.host == "127.0.0.1" else {
-                    throw NSError(domain: "Soundlog", code: 1)
+                let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard process.terminationStatus == 0 else {
+                    let detail = text.replacingOccurrences(of: #"http://127\.0\.0\.1:[0-9]+/[^\s]*"#,
+                                                           with: "[本机服务地址]", options: .regularExpression)
+                    throw NSError(domain: "Soundlog", code: Int(process.terminationStatus),
+                                  userInfo: [NSLocalizedDescriptionKey: String(detail.suffix(1200))])
+                }
+                guard let address = text.components(separatedBy: .newlines).last,
+                      let url = URL(string: address), url.scheme == "http", url.host == "127.0.0.1" else {
+                    throw NSError(domain: "Soundlog", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "后台未返回有效的本机地址"])
                 }
                 DispatchQueue.main.async {
                     self.loadingWorkbench = false
                     self.serviceURL = url
-                    self.showWorkbench()
+                    self.showWorkbench(forceReload: true)
                 }
             } catch {
+                NSLog("FOD 本机后台启动失败。%@", error.localizedDescription)
                 DispatchQueue.main.async {
                     self.loadingWorkbench = false
+                    self.serviceURL = nil
                     guard self.window.isVisible else { return }
-                    let alert = NSAlert(); alert.messageText = "暂时无法打开 \(appName)"
-                    alert.informativeText = "请重新打开应用。详细日志可在项目的调试目录查看。"; alert.runModal()
+                    self.web.loadHTMLString(self.launchSplashHTML(retrying: true), baseURL: nil)
                 }
             }
         }
     }
-    private func showWorkbench() {
+    private func showWorkbench(forceReload: Bool = false) {
         guard let serviceURL = serviceURL, window.isVisible else { return }
         let surface = isDebug ? serviceURL.appendingPathComponent("debug", isDirectory: true) : serviceURL
         guard var parts = URLComponents(url: surface, resolvingAgainstBaseURL: false) else { return }
@@ -290,7 +339,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
         guard let url = parts.url else { return }
         let current = web.url
         let hasDestination = parts.fragment != nil || parts.queryItems?.count == 2
-        if current?.port != url.port || current?.path != url.path || hasDestination && current != url {
+        if forceReload || current?.port != url.port || current?.path != url.path || hasDestination && current != url {
             web.load(URLRequest(url: url))
         }
     }
