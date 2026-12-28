@@ -23,6 +23,44 @@ async function search(page,query='模拟制动'){
  await page.waitForFunction(()=>document.querySelectorAll('#fod-matches .fod-info-row').length===3);
  return data;
 }
+async function checkMonthlyLog(page){
+ const editor=page.locator('#fod-month-editor');
+ const save=page.locator('#fod-month-save');
+ const refresh=async()=>{
+  const pending=page.waitForResponse(r=>r.url().includes('/api/fod/month?'));
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await (await pending).finished();
+ };
+ await page.evaluate(()=>window.fod.scrollToView('worklog',false));
+ await page.waitForFunction(()=>!document.querySelector('#fod-month-editor').disabled);
+ check('月度日志只有日常保存入口',!(await page.locator('#fod-month-reload, #fod-month-discard').count()));
+ await page.request.post(url+'fixture-worklog-edit');
+ await refresh();
+ await page.waitForFunction(()=>document.querySelector('#fod-month-editor').value.includes('外部同步样例'));
+ const clean=await editor.inputValue();
+ await editor.fill(clean+'\n本地草稿样例\n');
+ await refresh();
+ check('磁盘版本未变时保留草稿',await editor.inputValue()===clean+'\n本地草稿样例\n'&&await save.isEnabled());
+ await page.request.post(url+'fixture-worklog-edit');
+ await refresh();
+ await page.waitForFunction(()=>document.querySelector('#fod-month-status').textContent.includes('未保存的修改已被替换'));
+ const latest=await editor.inputValue();
+ check('外部更新自动替换未保存的编辑',latest.split('外部同步样例').length===3&&!latest.includes('本地草稿样例')&&await save.isDisabled());
+ await editor.fill(latest+'\n已确认的本地修改\n');
+ const saved=page.waitForResponse(url+'api/fod/save-month');
+ await save.click();
+ const receipt=await (await saved).json();
+ check('自动同步后仍可正常保存',receipt.text?.includes('已确认的本地修改'));
+ await editor.fill(receipt.text+'\n即将过期的本地修改\n');
+ await page.request.post(url+'fixture-worklog-edit');
+ const staleSave=page.waitForResponse(url+'api/fod/save-month');
+ await save.click();
+ const rejected=await staleSave;
+ await page.waitForFunction(()=>document.querySelector('#fod-month-status').textContent.includes('未保存的修改已被替换'));
+ const finalText=await editor.inputValue();
+ check('保存遇到外部更新时拒绝旧版本并自动同步',!rejected.ok()&&finalText.split('外部同步样例').length===4&&!finalText.includes('即将过期的本地修改'));
+ await page.evaluate(()=>window.fod.scrollToView('all',false));
+}
 async function test(browser){
  const context=await browser.newContext({viewport:{width:1280,height:850}});
  await context.addInitScript(()=>{
@@ -36,6 +74,8 @@ async function test(browser){
   };
  });
  const a=await visit(context);
+ step='月度日志自动读取和草稿保护';
+ await checkMonthlyLog(a);
  step='首页迟到提醒';
  const reminder=a.locator('#fod-late button');
  await reminder.waitFor();

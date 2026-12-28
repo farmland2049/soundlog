@@ -33,10 +33,10 @@ def run():
             fixed = datetime.now(ZONE).replace(hour=11)
             with patch('soundlog_hub.fod_overview.yesterday_status', side_effect=lambda pipeline: yesterday_status(pipeline, fixed)), \
                  patch('soundlog_hub.fod_daily_queue.spawn_worker'):
-                return exercise(p, engine, ledger, manual, chromium)
+                return exercise(p, engine, ledger, log, manual, chromium)
 
 
-def exercise(p, engine, ledger, manual, chromium):
+def exercise(p, engine, ledger, log, manual, chromium):
 
     volume=p.root.parent/'browser-backup'
     volume.mkdir()
@@ -44,6 +44,10 @@ def exercise(p, engine, ledger, manual, chromium):
     base=soundlog_hub.handler(p.code,'test-fod')
     class Handler(base):
         def do_POST(self):
+            if self.path=='/test-fod/fixture-worklog-edit':
+                log.write_text(log.read_text()+'\n外部同步样例\n')
+                self.reply(200,{'changed':True})
+                return
             if self.path=='/test-fod/fixture-wake':
                 engine.return_value='/synthetic'
                 write_json(p.home/'audio-import-receipt.json',dict(date=DAY,copied=4,duplicates=0,skipped=0))

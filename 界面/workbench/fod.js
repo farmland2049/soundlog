@@ -8,7 +8,6 @@ window.fod = (() => {
   const monthPicker = byId('fod-month-picker');
   const editor = byId('fod-month-editor');
   const save = byId('fod-month-save');
-  const reload = byId('fod-month-reload');
   const monthStatus = byId('fod-month-status');
   const settingsDialog = byId('settings-dialog');
 
@@ -52,10 +51,12 @@ window.fod = (() => {
 
   function refresh() {
     byId('refresh')?.click();
+    checkVisibleMonth();
   }
 
   let activeView = 'all';
   let monthDocument;
+  let checkingMonth = false;
   let loading = false;
   let monthNeedsRefresh = false;
   let monthsRequested = false;
@@ -84,7 +85,6 @@ window.fod = (() => {
   function updateEditor() {
     monthPicker.disabled = loading || !monthPicker.options.length;
     editor.disabled = loading || !monthDocument;
-    reload.disabled = loading || !monthDocument;
     save.disabled = loading || !changed();
   }
 
@@ -96,9 +96,37 @@ window.fod = (() => {
     monthNeedsRefresh = false;
   }
 
-  async function loadMonth(month, force=false) {
+  function updateFromDisk(data) {
+    const hadUnsavedChanges = changed();
+    const {scrollTop, scrollLeft, selectionStart, selectionEnd, selectionDirection} = editor;
+    showMonth(data);
+    editor.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    editor.scrollTop = scrollTop;
+    editor.scrollLeft = scrollLeft;
+    monthStatus.textContent = hadUnsavedChanges
+      ? '已同步外部更新，未保存的修改已被替换。'
+      : '已同步外部更新。';
+  }
+
+  async function refreshMonth() {
+    const current = monthDocument;
+    if (loading || checkingMonth || !current) return;
+    checkingMonth = true;
+    try {
+      const data = await api('/month?'+new URLSearchParams({month:current.month}));
+      if (loading || monthDocument !== current || data.version === current.version) return;
+      updateFromDisk(data);
+      updateEditor();
+    } catch {
+      // Background checks leave the editor usable and retry on the next visit.
+    } finally {
+      checkingMonth = false;
+    }
+  }
+
+  async function loadMonth(month) {
     if (loading || !month) return;
-    if (!force && changed()) {
+    if (changed()) {
       monthPicker.value = monthDocument.month;
       monthStatus.textContent = '本月有未保存的编辑，请保存后再切换月份。';
       return;
@@ -159,7 +187,9 @@ window.fod = (() => {
   }
 
   function highlightNav(viewId) {
+    const previous = activeView;
     activeView = viewId || 'all';
+    if (activeView === 'worklog' && previous !== activeView) void refreshMonth();
     document.querySelectorAll('aside nav button[data-view]').forEach(element => {
       const current = element.dataset.view === activeView;
       element.classList.toggle('active', current);
@@ -895,7 +925,7 @@ window.fod = (() => {
       const files=[...new Set(written.map(row=>row.file))];
       monthNeedsRefresh ||= Boolean(files.length);
       if (monthNeedsRefresh) {
-        if (changed()) monthStatus.textContent='补写已完成，编辑区保留当前修改。保存前会核对日志版本。';
+        if (changed()) void refreshMonth();
         else void loadMonths();
       }
       const receipt = written.length
@@ -912,12 +942,8 @@ window.fod = (() => {
 
   monthPicker.onchange=()=>void loadMonth(monthPicker.value);
   editor.oninput=()=>{
-    updateEditor();
     monthStatus.textContent=changed()?'有未保存的修改。':'';
-  };
-  reload.onclick=()=>{
-    if (changed() && !window.confirm('重新读取会舍弃编辑区里尚未保存的修改。确定继续？')) return;
-    void loadMonth(monthPicker.value,true);
+    updateEditor();
   };
   save.onclick=async ()=>{
     if (!changed()) return;
@@ -927,13 +953,21 @@ window.fod = (() => {
       const updated=await api('/save-month',{month:monthDocument.month,version:monthDocument.version,text:editor.value});
       showMonth(updated);
       monthStatus.textContent='已保存到 '+updated.file+'。';
+      return;
     } catch(error) {
       monthStatus.textContent=error.message;
     } finally {
       loading=false;
       updateEditor();
     }
+    void refreshMonth();
   };
+  const checkVisibleMonth = ()=>{
+    if (activeView === 'worklog' && !document.hidden) void refreshMonth();
+  };
+  window.addEventListener('focus',checkVisibleMonth);
+  document.addEventListener('visibilitychange',checkVisibleMonth);
+  window.setInterval(checkVisibleMonth,30000);
   window.addEventListener('beforeunload',event=>{
     if (changed()) event.preventDefault();
   });
